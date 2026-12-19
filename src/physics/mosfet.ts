@@ -5,8 +5,10 @@ import { solveMOS } from './mos';
 export interface MosfetResult {
   Vgs: number;
   Vds: number;
+  Vfb: number;
   Vt: number;
   VdsSat: number;
+  Qox_1e10: number;
   Cox_nFcm2: number;
   Kn_mAV2: number;
   lambda: number;
@@ -17,16 +19,38 @@ export interface MosfetResult {
   u: number[];
   channelV: number[]; // V(x)
   qnSheetNorm: number[]; // |Qn(x)| normalized 0..1 (drives 3D tapered inversion wedge!)
+  qnSheet_uCcm2: number[]; // physical |Qn(x)| (uC/cm^2)
   xdNorm: number[]; // depletion depth normalized
+  // Exact linear |Qn|-V trapezoid representation for gradual-channel integral visualization
+  qnVTrapezoid: { V: number; Qn_uCcm2: number }[];
+  // Active output curve at exact LIVE V_GS so operating point always lies on its own curve!
+  activeOutputCurve: { vgs: number; points: { Vds: number; Id_mA: number }[] };
   // Output characteristic curves Id vs Vds
   idCurves: { vgs: number; points: { Vds: number; Id_mA: number }[] }[];
-  // Transfer curve Id vs Vgs at current Vds
+  // Transfer curve Id vs Vgs at current fixed Vds
   transferCurve: { Vgs: number; Id_mA: number }[];
 }
 
 /**
- * N-channel enhancement MOSFET solver reusing MOS threshold & oxide capacitance.
- * Includes smooth subthreshold diffusion current, linear triode, and pinched-off saturation.
+ * Numerically stable, unclamped softplus: ln(1 + exp(x)) = max(x, 0) + log1p(exp(-|x|)).
+ * Never plateaus at large positive x!
+ */
+export function softplus(x: number): number {
+  return Math.max(x, 0) + Math.log1p(Math.exp(-Math.abs(x)));
+}
+
+/**
+ * All-region C^1-continuous gradual-channel charge integral using composite Simpson quadrature:
+ *   I_D = K_n * [1 + lambda * softplus_pos(Vds - VdsSat)] * integral_0^Vds eta * softplus((Vgs - Vt - V) / eta) dV
+ *
+ * Properties:
+ *  - Strong-inversion linear region (Vgs > Vt, Vds < Vgs - Vt): matches Sah equation K_n [(Vgs-Vt)Vds - Vds^2/2]
+ *  - Strong-inversion saturation (Vds >= Vgs - Vt): matches (1/2) K_n (Vgs - Vt)^2 (1 + lambda (Vds - VdsSat))
+ *  - Subthreshold (Vgs < Vt): smooth exponential diffusion current with zero jump at V_T
+ *  - Never clamps high Vgs! gm = dId/dVgs is strictly positive and matches finite differences.
+ *
+ * References: Meng Qingju 2nd Ed. Ch. 6 §6.5 (p. 214 eqs 6-5-1 to 6-5-4, p. 216 eq 6-5-9),
+ * channel-length modulation (p. 217), small-signal gm (p. 218 eqs 6-6-4 to 6-6-6).
  */
 export function solveMOSFET(
   Na: number,
@@ -35,43 +59,55 @@ export function solveMOSFET(
   Vds: number,
   T: number,
   phiM = 4.65,
-  samples = 81
+  samples = 81,
+  Qox_1e10 = 0
 ): MosfetResult {
-  const mos = solveMOS(Na, tox_nm, Vgs, T, phiM, 41);
+  // Pass Qox_1e10 directly to solveMOS so Stage XI & Stage XII share the EXACT same Vfb and Vt!
+  const mos = solveMOS(Na, tox_nm, Vgs, T, phiM, 41, Qox_1e10);
   const eq = solveEquilibriumCarriers(0, Na, T);
   const Vt_therm = thermalVoltage(T);
   const Vt = mos.Vt_threshold;
   const Cox = mos.Cox_nFcm2 * 1e-9; // F/cm^2
 
-  // Effective surface mobility ~ 0.55 * bulk mobility due to interface scattering
+  // Effective surface mobility ~ 0.55 * bulk low-field mobility due to interface roughness scattering
   const muEff = 0.55 * eq.muN;
-  const WoverL = 10; // W/L = 10
+  const WoverL = 10;
   const K = WoverL * muEff * Cox; // A/V^2
 
   // Subthreshold ideality factor n = 1 + C_d / C_ox
   const xdMax_cm = Math.max(1e-6, mos.xdMax_um * 1e-4);
   const Cd = EPS_SI / xdMax_cm;
   const nIdeality = 1 + Cd / Math.max(1e-12, Cox);
-  const Isub0 = K * (nIdeality - 1) * Vt_therm * Vt_therm;
-  const lambda = 0.03; // channel length modulation V^-1
+  const eta = nIdeality * Vt_therm;
+  const lambda = 0.03; // channel-length modulation (V^-1)
+
+  const integrateCharge = (vg: number, a: number, b: number, nSeg = 32): number => {
+    if (b <= a) return 0;
+    const h = (b - a) / nSeg;
+    const qAt = (v: number) => eta * softplus((vg - Vt - v) / eta);
+    let sum = qAt(a) + qAt(b);
+    for (let i = 1; i < nSeg; i++) {
+      sum += (i % 2 === 1 ? 4 : 2) * qAt(a + i * h);
+    }
+    return (h / 3) * sum;
+  };
 
   const evalId_A = (vg: number, vd: number): number => {
     const vdPos = Math.max(0, vd);
+    if (vdPos <= 0) return 0;
+    // Split integration around pinch-off knee V_k for high quadrature accuracy across all Vds
     const vov = vg - Vt;
-    // Smooth overdrive interpolation so subthreshold & above-threshold join C^1-smoothly
-    const vovSmooth = nIdeality * Vt_therm * Math.log(1 + Math.exp(Math.max(-30, Math.min(35, vov / (nIdeality * Vt_therm)))));
-    const vdsat = vovSmooth;
-    const vdEff = Math.min(vdPos, vdsat);
-    const idAbove = K * (vovSmooth * vdEff - 0.5 * vdEff * vdEff) * (1 + lambda * Math.max(0, vdPos - vdsat));
-    const idSub =
-      Isub0 *
-      Math.exp(Math.max(-35, Math.min(0, vov / (nIdeality * Vt_therm)))) *
-      (1 - Math.exp(-vdPos / Vt_therm));
-    return idAbove + (vov < 0 ? idSub : 0);
+    const vk = Math.max(0, Math.min(vdPos, vov));
+    const integral =
+      (vk > 0 ? integrateCharge(vg, 0, vk, 24) : 0) +
+      (vdPos > vk ? integrateCharge(vg, vk, Math.min(vdPos, vk + 12 * eta), 24) : 0);
+    const excessV = Math.max(0, vdPos - Math.max(0, vov));
+    const clm = 1 + lambda * excessV;
+    return Math.max(0, K * integral * clm);
   };
 
   const Id_A = evalId_A(Vgs, Vds);
-  const dV = 0.02;
+  const dV = 1e-3;
   const gm_S = Math.max(0, (evalId_A(Vgs + dV, Vds) - evalId_A(Vgs - dV, Vds)) / (2 * dV));
 
   const VdsSat = Math.max(0, Vgs - Vt);
@@ -84,21 +120,21 @@ export function solveMOSFET(
   const u: number[] = [];
   const channelV: number[] = [];
   const qnSheetNorm: number[] = [];
+  const qnSheet_uCcm2: number[] = [];
   const xdNorm: number[] = [];
 
   const vovPos = Math.max(0, Vgs - Vt);
   const vDrainGradual = Math.min(Math.max(0, Vds), vovPos);
-  const maxRefVov = 3.0; // normalization reference for visual thickness
+  const maxRefVov = 3.0;
 
   for (let i = 0; i < samples; i++) {
     const ui = -1 + (2 * i) / (samples - 1);
-    const frac = 0.5 * (ui + 1); // 0 source -> 1 drain
+    const frac = 0.5 * (ui + 1);
     u.push(ui);
 
     let vx = 0;
     if (vovPos > 1e-4) {
       const ratio = vDrainGradual / vovPos;
-      // Gradual channel V(x) regularized smoothly across all linear-to-pinch-off ratios
       const eps = 0.06;
       const endTerm = (1 - ratio) * (1 - ratio);
       const term = Math.max(0, 1 - frac * (2 * ratio - ratio * ratio));
@@ -116,39 +152,59 @@ export function solveMOSFET(
 
     const localVov = Math.max(0, vovPos - Math.min(vx, vovPos));
     qnSheetNorm.push(Vgs > Vt ? Math.min(1, localVov / maxRefVov) : 0);
+    qnSheet_uCcm2.push(Vgs > Vt ? Cox * localVov * 1e6 : 0);
 
     const depPotential = Math.max(0.05, 2 * mos.psiB + vx);
     const depDepth = Math.sqrt((2 * EPS_SI * depPotential) / (Q_E * Na));
     xdNorm.push(Math.min(1.8, depDepth / Math.max(1e-7, mos.xdMax_um * 1e-4)));
   }
 
-  // Output curve family for Vgs steps
+  // Exact linear |Q_n|-V trapezoid vertices for change-of-variable visualization
+  const qnVTrapezoid: { V: number; Qn_uCcm2: number }[] = [];
+  const vMaxTrap = Math.max(0.05, vDrainGradual);
+  for (let i = 0; i <= 20; i++) {
+    const v = (i / 20) * vMaxTrap;
+    qnVTrapezoid.push({ V: v, Qn_uCcm2: Vgs > Vt ? Cox * Math.max(0, vovPos - v) * 1e6 : 0 });
+  }
+
+  // Active output curve at exact LIVE V_GS
+  const activeOutputCurve = {
+    vgs: Number(Vgs.toFixed(2)),
+    points: Array.from({ length: 51 }, (_, k) => {
+      const vd = (k / 50) * 5.0;
+      return { Vds: vd, Id_mA: evalId_A(Vgs, vd) * 1e3 };
+    }),
+  };
+
+  // Output curve family for reference V_GS values
   const vgSteps = [
     Math.max(Vt + 0.5, 1.2),
     Math.max(Vt + 1.2, 2.0),
     Math.max(Vt + 2.0, 2.8),
     Math.max(Vt + 2.8, 3.6),
   ];
-  const idCurves = vgSteps.map((vg) => {
-    const pts: { Vds: number; Id_mA: number }[] = [];
-    for (let k = 0; k <= 50; k++) {
+  const idCurves = vgSteps.map((vg) => ({
+    vgs: Number(vg.toFixed(2)),
+    points: Array.from({ length: 51 }, (_, k) => {
       const vd = (k / 50) * 5.0;
-      pts.push({ Vds: vd, Id_mA: evalId_A(vg, vd) * 1e3 });
-    }
-    return { vgs: Number(vg.toFixed(2)), points: pts };
-  });
+      return { Vds: vd, Id_mA: evalId_A(vg, vd) * 1e3 };
+    }),
+  }));
 
+  // Transfer curve I_D vs V_GS at exact fixed current V_DS
   const transferCurve: { Vgs: number; Id_mA: number }[] = [];
-  for (let k = 0; k <= 50; k++) {
-    const vg = (k / 50) * 4.5;
-    transferCurve.push({ Vgs: vg, Id_mA: evalId_A(vg, Math.max(0.1, Vds)) * 1e3 });
+  for (let k = 0; k <= 60; k++) {
+    const vg = (k / 60) * 4.5;
+    transferCurve.push({ Vgs: vg, Id_mA: evalId_A(vg, Math.max(0, Vds)) * 1e3 });
   }
 
   return {
     Vgs,
     Vds,
+    Vfb: mos.Vfb,
     Vt,
     VdsSat,
+    Qox_1e10,
     Cox_nFcm2: mos.Cox_nFcm2,
     Kn_mAV2: K * 1e3,
     lambda,
@@ -158,7 +214,10 @@ export function solveMOSFET(
     u,
     channelV,
     qnSheetNorm,
+    qnSheet_uCcm2,
     xdNorm,
+    qnVTrapezoid,
+    activeOutputCurve,
     idCurves,
     transferCurve,
   };

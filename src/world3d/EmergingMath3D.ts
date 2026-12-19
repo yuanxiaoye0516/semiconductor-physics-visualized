@@ -426,7 +426,8 @@ export class EmergingMath3D {
     emergenceT: number,
     zoomScale: number,
     highlightedTarget: string | null,
-    lampOn = false
+    lampOn = false,
+    liveBinCounts12: number[] | null = null
   ): void {
     const isLattice = zoomScale >= 1.48;
     const isDeepLaw = zoomScale < 0.32;
@@ -505,6 +506,8 @@ export class EmergingMath3D {
     const curveAlpha = isConcentrationStage ? smoothstep(0.44, 0.64, emergenceT) : 0;
 
     const binW = (this.halfX * 1.92) / BIN_COUNT;
+    const useRealBins = stage === 'transport' && liveBinCounts12 && liveBinCounts12.length === BIN_COUNT;
+    const maxBin = useRealBins ? Math.max(1, ...liveBinCounts12) : 1;
     for (let i = 0; i < BIN_COUNT; i++) {
       const u = -0.92 + (i / (BIN_COUNT - 1)) * 1.84;
       const x = shiftX(u);
@@ -514,7 +517,9 @@ export class EmergingMath3D {
       (slice.material as THREE.LineBasicMaterial).opacity = sliceAlpha * 0.28 * curveFade;
 
       const bar = this.histBars[i];
-      const ratio = sampleHeightRatio(snap.spatial.n_cm3, u);
+      const ratio = useRealBins
+        ? liveBinCounts12[i] / maxBin
+        : sampleHeightRatio(snap.spatial.n_cm3, u);
       const h = (0.14 + ratio * 1.12) * barGrow;
       bar.visible = barGrow > 0.02 && !isDeepLaw;
       bar.position.set(x, this.halfY + h * 0.5, 0.1);

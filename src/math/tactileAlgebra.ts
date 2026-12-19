@@ -34,7 +34,12 @@ export type TactileInteraction =
       type: 'ring-drop';
       targetId: string;
       theorem: { fromStage: StageId; latex: string; tag: string };
-    };
+    }
+  | { type: 'eliminate'; sourceId: string; conditionLabel: string }
+  | { type: 'boundary'; sourceId: string; label: string }
+  | { type: 'approx'; sourceId: string; label: string }
+  | { type: 'integrate'; sourceId: string; label: string }
+  | { type: 'convert'; sourceId: string; label: string };
 
 export interface TactileStep {
   id: string;
@@ -58,11 +63,18 @@ export interface TactileStageSpec {
   tracks: TactileTrack[];
 }
 
+export interface BridgeJumpTarget {
+  stage: StageId;
+  trackId: string;
+  stepId: string;
+}
+
 export interface CoreKnowledgeBridge {
   id: string;
   name: string;
   latex: string;
   stages: StageId[];
+  targets: Record<string, BridgeJumpTarget>;
   role: SemanticColorRole;
   summary: string;
 }
@@ -74,6 +86,11 @@ export const CORE_KNOWLEDGE_BRIDGES: CoreKnowledgeBridge[] = [
     name: '质量作用定律',
     latex: 'n_0 p_0 = n_i^2',
     stages: ['lattice', 'doping', 'pn'],
+    targets: {
+      lattice: { stage: 'lattice', trackId: 'ni-derive', stepId: 'l-4' },
+      doping: { stage: 'doping', trackId: 'full-9-chain', stepId: 'd9-5' },
+      pn: { stage: 'pn', trackId: 'vd-derive', stepId: 'pv-1' },
+    },
     role: 'fermi',
     summary: '固定材料与温度下乘积与 $E_F$ 无关，串联本征、掺杂与 PN 结内建电势',
   },
@@ -82,6 +99,11 @@ export const CORE_KNOWLEDGE_BRIDGES: CoreKnowledgeBridge[] = [
     name: '爱因斯坦关系',
     latex: 'D/\\mu = k_BT/q',
     stages: ['lattice', 'drift', 'transport'],
+    targets: {
+      lattice: { stage: 'lattice', trackId: 'fermi-stat', stepId: 'lf-1' },
+      drift: { stage: 'drift', trackId: 'jdrift', stepId: 'dr-4' },
+      transport: { stage: 'transport', trackId: 'einstein-derive', stepId: 'te-1' },
+    },
     role: 'electron',
     summary: '热平衡下 $J_n=0$ 锁定扩散与漂移同源，把随机热运动与迁移率相连',
   },
@@ -90,6 +112,13 @@ export const CORE_KNOWLEDGE_BRIDGES: CoreKnowledgeBridge[] = [
     name: '扩散长度',
     latex: 'L = \\sqrt{D\\tau}',
     stages: ['transport', 'recombination', 'pn', 'bjt', 'solar'],
+    targets: {
+      transport: { stage: 'transport', trackId: 'rw-fick', stepId: 'rw-1' },
+      recombination: { stage: 'recombination', trackId: 'continuity-elim', stepId: 'ce-3' },
+      pn: { stage: 'pn', trackId: 'js-finite', stepId: 'pn-1' },
+      bjt: { stage: 'bjt', trackId: 'general-gain', stepId: 'bg-2' },
+      solar: { stage: 'solar', trackId: 'pv-eq', stepId: 'sv-1' },
+    },
     role: 'donor',
     summary: '决定少子衰减尺度、PN 结 $J_s$、BJT 薄基区增益 $\\beta$ 与太阳电池收集效率',
   },
@@ -98,6 +127,12 @@ export const CORE_KNOWLEDGE_BRIDGES: CoreKnowledgeBridge[] = [
     name: '准费米分裂',
     latex: 'np = n_i^2 e^{\\Delta E_F/k_BT}',
     stages: ['recombination', 'pn', 'bjt', 'solar'],
+    targets: {
+      recombination: { stage: 'recombination', trackId: 'quasi-fermi', stepId: 'rq-1' },
+      pn: { stage: 'pn', trackId: 'shockley-eq', stepId: 'ps-1' },
+      bjt: { stage: 'bjt', trackId: 'general-gain', stepId: 'bg-1' },
+      solar: { stage: 'solar', trackId: 'pv-eq', stepId: 'sv-2' },
+    },
     role: 'fermi',
     summary: '非平衡统一判据：连接光生注入、复合推动力、正偏 PN 结与太阳电池 $V_{oc}$',
   },
@@ -106,6 +141,12 @@ export const CORE_KNOWLEDGE_BRIDGES: CoreKnowledgeBridge[] = [
     name: '连续性方程',
     latex: '\\partial_t n = g_n - U_n + \\tfrac{1}{q}\\partial_x J_n',
     stages: ['drift', 'transport', 'recombination', 'pn'],
+    targets: {
+      drift: { stage: 'drift', trackId: 'jdrift', stepId: 'dr-1' },
+      transport: { stage: 'transport', trackId: 'hole-total', stepId: 'th-2' },
+      recombination: { stage: 'recombination', trackId: 'continuity-elim', stepId: 'ce-1' },
+      pn: { stage: 'pn', trackId: 'shockley-eq', stepId: 'ps-1' },
+    },
     role: 'hole',
     summary: '把产生、复合、漂移与扩散收拢进同一条守恒账本',
   },
@@ -114,6 +155,16 @@ export const CORE_KNOWLEDGE_BRIDGES: CoreKnowledgeBridge[] = [
     name: '泊松方程',
     latex: '\\nabla^2\\varphi = -\\rho/\\varepsilon_s',
     stages: ['pn', 'bjt', 'ms', 'jfet', 'mesfet', 'mos', 'mosfet', 'solar'],
+    targets: {
+      pn: { stage: 'pn', trackId: 'poisson-pn', stepId: 'pp-1' },
+      bjt: { stage: 'bjt', trackId: 'general-gain', stepId: 'bg-1' },
+      ms: { stage: 'ms', trackId: 'ms-barrier', stepId: 'ms-1' },
+      jfet: { stage: 'jfet', trackId: 'jfet-vp', stepId: 'jf-2' },
+      mesfet: { stage: 'mesfet', trackId: 'mesfet-vp', stepId: 'mf-1' },
+      mos: { stage: 'mos', trackId: 'mos-vt', stepId: 'mo-2' },
+      mosfet: { stage: 'mosfet', trackId: 'mosfet-id', stepId: 'mfet-1' },
+      solar: { stage: 'solar', trackId: 'pv-eq', stepId: 'sv-1' },
+    },
     role: 'field',
     summary: '空间电荷 $\\to$ 电场 $\\to$ 电势 $\\to$ 能带弯曲，统一全部半导体器件',
   },
@@ -149,17 +200,35 @@ export const SYMBOL_ORIGIN_STAGE: Partial<Record<string, StageId>> = {
   boltzmann_Eg: 'lattice',
   f_FD: 'lattice',
   mstar: 'lattice',
+  mConductivityN: 'lattice',
+  mDosN: 'lattice',
+  mDosP: 'lattice',
+  T_param: 'lattice',
+  q_positive: 'lattice',
+  q_electron: 'lattice',
+  q_hole: 'lattice',
+  kBT: 'lattice',
   n0: 'doping',
   p0: 'doping',
+  n_live: 'recombination',
+  p_live: 'recombination',
   Ef: 'doping',
+  EFn: 'recombination',
+  EFp: 'recombination',
   Nd_ion: 'doping',
   Na_ion: 'doping',
   mun: 'drift',
+  mu_eff: 'drift',
   mup: 'drift',
   tauM: 'drift',
   sigma_cond: 'drift',
+  rho_resistivity: 'drift',
   vsat: 'drift',
   Jn_drift: 'drift',
+  J_drift_total: 'drift',
+  J_total: 'drift',
+  Jn_total: 'transport',
+  Jp_total: 'transport',
   Dn: 'transport',
   Dp: 'transport',
   Sn: 'transport',
@@ -168,6 +237,7 @@ export const SYMBOL_ORIGIN_STAGE: Partial<Record<string, StageId>> = {
   Jn_diff: 'transport',
   q_neg: 'transport',
   Vt: 'transport',
+  Vthermal: 'transport',
   delta_n: 'recombination',
   tauN: 'recombination',
   Un_rec: 'recombination',
@@ -175,6 +245,8 @@ export const SYMBOL_ORIGIN_STAGE: Partial<Record<string, StageId>> = {
   cont_eq: 'recombination',
   Ln: 'recombination',
   rho: 'pn',
+  rho_space: 'pn',
+  ln_doping_ratio: 'pn',
   Efield: 'pn',
   Vd: 'pn',
   W_dep: 'pn',
@@ -190,17 +262,20 @@ export const SYMBOL_ORIGIN_STAGE: Partial<Record<string, StageId>> = {
   phiBp: 'ms',
   S_pin: 'ms',
   Vp: 'jfet',
+  Vp0_jfet: 'jfet',
   psiS: 'mos',
   psiB: 'mos',
   Vfb: 'mos',
   Cox: 'mos',
   Cd_mos: 'mos',
+  Qd_max_mos: 'mos',
   Vt_mos: 'mos',
   Qn: 'mosfet',
   Kn_mos: 'mosfet',
   gm_mos: 'mosfet',
   Id_mos: 'mosfet',
   JL_photo: 'solar',
+  J_solar: 'solar',
   Voc: 'solar',
 };
 
@@ -209,11 +284,30 @@ export const SYMBOL_DOWNSTREAM_STAGES: Partial<Record<string, StageId[]>> = {
   ni: ['doping', 'pn', 'solar'],
   Eg: ['doping', 'ms', 'solar'],
   mstar: ['drift', 'lattice'],
+  mConductivityN: ['drift', 'transport'],
+  mDosN: ['lattice', 'doping'],
+  mDosP: ['lattice', 'doping'],
+  kBT: ['doping', 'transport', 'pn', 'solar'],
+  Vthermal: ['transport', 'pn', 'solar', 'mos'],
+  q_positive: ['drift', 'transport', 'pn', 'mos', 'solar'],
+  q_electron: ['drift', 'transport'],
+  q_hole: ['lattice', 'transport'],
+  T_param: ['lattice', 'doping', 'drift', 'transport', 'pn', 'solar'],
   n0: ['drift', 'transport', 'pn'],
   p0: ['transport', 'pn'],
+  n_live: ['recombination', 'pn'],
+  p_live: ['recombination', 'pn'],
   Ef: ['pn', 'ms', 'mos'],
+  EFn: ['recombination', 'pn', 'solar'],
+  EFp: ['recombination', 'pn', 'solar'],
   mun: ['transport', 'mosfet'],
+  mu_eff: ['drift', 'mosfet'],
   tauM: ['drift'],
+  rho_resistivity: ['drift'],
+  J_drift_total: ['drift'],
+  J_total: ['drift', 'transport'],
+  Jn_total: ['transport', 'recombination'],
+  Jp_total: ['transport', 'recombination'],
   Dn: ['recombination', 'pn', 'bjt'],
   Vt: ['pn', 'solar', 'mos'],
   Ln: ['pn', 'bjt', 'solar'],
@@ -221,15 +315,20 @@ export const SYMBOL_DOWNSTREAM_STAGES: Partial<Record<string, StageId[]>> = {
   delta_EF: ['pn', 'bjt', 'solar'],
   cont_eq: ['pn', 'bjt'],
   rho: ['bjt', 'ms', 'jfet', 'mos'],
+  rho_space: ['pn', 'bjt', 'ms', 'jfet', 'mos'],
+  ln_doping_ratio: ['pn'],
   Vd: ['jfet', 'mesfet', 'solar'],
   W_dep: ['jfet', 'ms', 'solar'],
   Js_sat: ['bjt', 'solar'],
   phiBn: ['mesfet'],
   Vp: ['mesfet'],
+  Vp0_jfet: ['jfet', 'mesfet'],
   Cox: ['mosfet'],
+  Qd_max_mos: ['mos', 'mosfet'],
   Vt_mos: ['mosfet'],
   Qn: ['mosfet'],
   JL_photo: ['solar'],
+  J_solar: ['solar'],
 };
 
 export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
@@ -295,19 +394,50 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
         ],
       },
       {
+        id: 'band-hole',
+        label: '满带抵消→空穴',
+        steps: [
+          {
+            id: 'bh-1',
+            tokens: [
+              s('sum', '\\sum_{k\\in\\text{满带}}'),
+              s('qe', '(-q)', { role: 'electron', symbolId: 'q_electron' }),
+              s('vk', 'v(k)'),
+              s('eq', '= 0', { role: 'fermi', interactive: 'source' }),
+            ],
+            interaction: { type: 'eliminate', sourceId: 'eq', conditionLabel: 'E(-k) = E(k) 速度成对对称抵消' },
+            conditionWhisper: '满价带中波矢 $+k$ 与 $-k$ 的电子速度严格反向抵消，总电流为零（刘恩科第8版 p. 15 图1-16）',
+          },
+          {
+            id: 'bh-2',
+            tokens: [
+              s('j', 'J', { role: 'hole', symbolId: 'J_total' }),
+              s('eq', '= 0 -'),
+              s('qe', '(-q)', { role: 'electron', symbolId: 'q_electron', interactive: 'source' }),
+              s('vi', 'v(k_i)'),
+              s('eq2', '='),
+              s('qh', '(+q)', { role: 'hole', symbolId: 'q_hole', interactive: 'target' }),
+              s('vi2', 'v(k_i)'),
+            ],
+            interaction: { type: 'collide', sourceId: 'qe', targetId: 'qh' },
+            conditionWhisper: '价带空出 $k_i$ 态等价于带 $+q$ 的准粒子空穴；硅为间接带隙，光跃迁还需声子参与满足波矢守恒（p. 15 式 1-35；p. 278 式 10-28~10-29）',
+          },
+        ],
+      },
+      {
         id: 'mstar-dos',
         label: '$m^*$ 与 $N_C, N_V$',
         steps: [
           {
             id: 'ld-1',
             tokens: [
-              fr('inv', [s('one', '1')], [s('ms', 'm^*', { role: 'lattice', symbolId: 'mstar', interactive: 'source' })]),
+              fr('inv', [s('one', '1')], [s('ms', 'm_{cn}^*', { role: 'lattice', symbolId: 'mConductivityN', interactive: 'source' })]),
               s('eq', '='),
               fr('hb', [s('h1', '1')], [s('hb2', '\\hbar^2')]),
               fr('d2', [s('d2e', '\\mathrm{d}^2 E')], [s('dk2', '\\mathrm{d}k^2')]),
             ],
             interaction: { type: 'unfold', sourceId: 'ms' },
-            conditionWhisper: '一维能带 $E(k)$ 曲率打包了晶格周期势作用（第1章 §1.3）',
+            conditionWhisper: '电导有效质量 $m_{cn}^* \\approx 0.26 m_0$ 决定迁移率；态密度有效质量 $m_{dn}^* \\approx 1.08 m_0$ 含 6 能谷简并决定 $N_C$（第1章 §1.3）',
           },
           {
             id: 'ld-2',
@@ -316,11 +446,11 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('eq', '='),
               s('two', '2'),
               s('lp', '\\Big('),
-              fr('f1', [s('num', '2\\pi m_n^* k_B T', { role: 'lattice', symbolId: 'mstar' })], [s('h2', 'h^2')]),
+              fr('f1', [s('num', '2\\pi m_{dn}^* k_B T', { role: 'lattice', symbolId: 'mDosN' })], [s('h2', 'h^2')]),
               s('rp', '\\Big)^{3/2}'),
             ],
             interaction: { type: 'unfold', sourceId: 'nc' },
-            conditionWhisper: '导带有效状态密度（硅多能谷简并已计入态密度有效质量）',
+            conditionWhisper: '导带有效状态密度（采用态密度有效质量 $m_{dn}^*$，已计入硅 6 个等价能谷简并）',
             liveReadout: (sn) => `$N_C = ${sn.eq.Nc.toExponential(2)}\\text{ cm}^{-3}$`,
           },
           {
@@ -330,10 +460,10 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('eq', '='),
               s('two', '2'),
               s('lp', '\\Big('),
-              fr('f2', [s('num2', '2\\pi m_p^* k_B T', { role: 'hole' })], [s('h2v', 'h^2')]),
+              fr('f2', [s('num2', '2\\pi m_{dp}^* k_B T', { role: 'hole', symbolId: 'mDosP' })], [s('h2v', 'h^2')]),
               s('rp', '\\Big)^{3/2}'),
             ],
-            conditionWhisper: '出处：《半导体物理学》第8版 §1.3、§3.1（价带有效状态密度）',
+            conditionWhisper: '出处：《半导体物理学》第8版 §1.3、§3.1（空穴态密度有效质量 $m_{dp}^* \\approx 0.56 m_0$ 综合重/轻空穴带）',
             liveReadout: (sn) => `$N_C = ${sn.eq.Nc.toExponential(2)},\\; N_V = ${sn.eq.Nv.toExponential(2)}\\text{ cm}^{-3}$`,
           },
         ],
@@ -505,10 +635,10 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('pform', '\\tfrac{-\\Delta N+\\sqrt{\\Delta N^2+4n_i^2}}{2}', { role: 'acceptor' }),
             ],
             interaction: { type: 'unfold', sourceId: 'n0' },
-            conditionWhisper: '⑧ 补偿半导体浓度求解（完全电离近似下令 $\\Delta N = N_D - N_A$）',
-            advancedNote: '数值防相消：当 $\\Delta N \\ge 0$ 时先算 $n_0$，再由 $p_0 = n_i^2/n_0$；当 $\\Delta N < 0$ 时先算 $p_0$，再由 $n_0 = n_i^2/p_0$。',
+            conditionWhisper: '⑧ 补偿半导体浓度求解（完全电离近似下令 $\\Delta N = N_D - N_A$）— 对比下方部分电离数值自洽解',
+            advancedNote: '数值防相消：当 $\\Delta N \\ge 0$ 时先算 $n_0$，再由 $p_0 = n_i^2/n_0$；当 $\\Delta N < 0$ 时先算 $p_0$，再由 $n_0 = n_i^2/p_0$。出处：《半导体物理学》第8版 §3.4–3.5（p. 68, 77 式 3-37~3-40, 3-78~3-83）。',
             liveReadout: (sn) =>
-              `$n_0=${sn.eq.n0.toExponential(3)},\\; p_0=${sn.eq.p0.toExponential(3)}\\text{ cm}^{-3}$`,
+              `完全电离 $n_0=${sn.eq.n0FullIon.toExponential(2)},\\, p_0=${sn.eq.p0FullIon.toExponential(2)}$ | 部分电离 $n_0=${sn.eq.n0.toExponential(2)},\\, p_0=${sn.eq.p0.toExponential(2)}\\text{ cm}^{-3}$`,
           },
           {
             id: 'd9-9',
@@ -519,10 +649,18 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('a2', '\\to'),
               s('int', '\\text{本征区}', { role: 'hole' }),
             ],
-            conditionWhisper: '⑨ 三大温区及连续过渡：N型饱和 $n_0\\approx N_D-N_A$，P型饱和 $p_0\\approx N_A-N_D$',
-            advancedNote: '温区判别不依赖固定温度阈值，而由实时电离率 $\\eta_{\\text{eff}}$ 与 $n_i/|N_D-N_A|$ 连续决定：轻掺杂会更早进入饱和→本征过渡区。',
-            liveReadout: (sn) =>
-              `$${sn.eq.T.toFixed(0)}\\text{ K}:\\; ${sn.eq.materialType === 'p' ? 'p_0\\approx N_A-N_D' : sn.eq.materialType === 'n' ? 'n_0\\approx N_D-N_A' : 'n_0\\approx p_0\\approx n_i'}$`,
+            conditionWhisper: '⑨ 三大温区及连续过渡：仅在杂质电离饱和区才满足 N型 $n_0\\approx N_D-N_A$ / P型 $p_0\\approx N_A-N_D$',
+            advancedNote: '温区判别不依赖固定温度阈值，而由实时电离率 $\\eta_{\\text{eff}}$ 与 $n_i/|N_D-N_A|$ 连续决定；若进入简并区（$E_F$ 距带边 $<3k_BT$）玻尔兹曼近似失效。',
+            liveReadout: (sn) => {
+              const deg = sn.eq.isDegenerate ? ' · ⚠ 简并边界' : '';
+              if (sn.eq.regimePhase === 'freeze-out' || sn.eq.regimePhase === 'freeze-to-sat') {
+                return `$${sn.eq.T.toFixed(0)}\\text{ K}$ 弱电离区（电离率 $${(sn.eq.ionRatioEff * 100).toFixed(1)}\\%$）：多子 $< |N_D-N_A|$${deg}`;
+              }
+              if (sn.eq.regimePhase === 'intrinsic' || sn.eq.regimePhase === 'sat-to-intrinsic') {
+                return `$${sn.eq.T.toFixed(0)}\\text{ K}$ 本征主导/过渡区：$n_0\\approx p_0\\approx n_i=${sn.eq.ni.toExponential(2)}\\text{ cm}^{-3}$${deg}`;
+              }
+              return `$${sn.eq.T.toFixed(0)}\\text{ K}$ 饱和区：$${sn.eq.materialType === 'p' ? 'p_0\\approx N_A-N_D' : 'n_0\\approx N_D-N_A'}$${deg}`;
+            },
           },
         ],
       },
@@ -535,7 +673,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
             tokens: [
               s('efn', 'E_F - E_i', { role: 'fermi', symbolId: 'Ef' }),
               s('eq1', '\\approx'),
-              s('vt1', 'k_B T', { role: 'fermi', symbolId: 'Vt' }),
+              s('vt1', 'k_B T', { role: 'fermi', symbolId: 'kBT' }),
               s('ln1', '\\ln\\!\\frac{N_D - N_A}{n_i}', { role: 'donor' }),
             ],
             interaction: { type: 'unfold', sourceId: 'efn' },
@@ -546,7 +684,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
             tokens: [
               s('efp', 'E_i - E_F', { role: 'fermi', symbolId: 'Ef' }),
               s('eq2', '\\approx'),
-              s('vt2', 'k_B T', { role: 'fermi', symbolId: 'Vt' }),
+              s('vt2', 'k_B T', { role: 'fermi', symbolId: 'kBT' }),
               s('ln2', '\\ln\\!\\frac{N_A - N_D}{n_i}', { role: 'acceptor' }),
             ],
             conditionWhisper: '出处：《半导体物理学》第8版 §3.4–3.5（P 型对称关系：$E_F$ 位于 $E_i$ 下方）',
@@ -586,7 +724,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('eq', '='),
               s('lp1', '('),
               s('minus1', '-', { role: 'electron', symbolId: 'q_neg', interactive: 'source' }),
-              s('q1', 'q', { role: 'electron', symbolId: 'q_neg' }),
+              s('q1', 'q', { role: 'fermi', symbolId: 'q_positive' }),
               s('rp1', ')'),
               s('n', 'n', { role: 'electron', symbolId: 'n0' }),
               ub(
@@ -709,7 +847,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('eq', '='),
               s('lp1', '('),
               s('minus1', '-', { role: 'electron', symbolId: 'q_neg', interactive: 'source' }),
-              s('q1', 'q', { role: 'electron', symbolId: 'q_neg' }),
+              s('q1', 'q', { role: 'fermi', symbolId: 'q_positive' }),
               s('rp1', ')'),
               ub(
                 'sn-ub',
@@ -733,7 +871,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
             tokens: [
               s('jn', 'J_{n,\\mathrm{diff}}', { role: 'electron', symbolId: 'Jn_diff' }),
               s('eq', '='),
-              s('q_out', 'q', { role: 'electron', symbolId: 'q_neg' }),
+              s('q_out', 'q', { role: 'fermi', symbolId: 'q_positive' }),
               s('dn_tgt', 'D_n', { role: 'electron', symbolId: 'Dn', interactive: 'target' }),
               fr('dndx2', [s('dn_t2', 'dn')], [s('dx_t2', 'dx')], 'dndx'),
             ],
@@ -742,7 +880,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               targetId: 'dn_tgt',
               theorem: { fromStage: 'drift', latex: 'D_n = \\frac{k_B T}{q}\\mu_n', tag: '③ 爱因斯坦关系' },
             },
-            conditionWhisper: '扩散与漂移同源：热平衡下 $J_n = 0$ 锁定了 $D_n/\\mu_n = k_B T/q$（详见右侧轨迹）',
+            conditionWhisper: '扩散与漂移同源：正系数 $+q D_n$ 不代表实际电流总为正（方向仍由 $\\mathrm{d}n/\\mathrm{d}x$ 决定！）',
             liveReadout: (sn) => `$D_n = ${sn.eq.Dn.toFixed(1)}\\text{ cm}^2/\\text{s},\\; \\mu_n = ${sn.eq.muN.toFixed(0)}$`,
           },
           {
@@ -750,16 +888,16 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
             tokens: [
               s('jn', 'J_{n,\\mathrm{diff}}', { role: 'electron', symbolId: 'Jn_diff' }),
               s('eq', '='),
-              s('q_num', 'q', { role: 'electron', symbolId: 'q_neg', interactive: 'source' }),
+              s('q_num', 'q', { role: 'fermi', symbolId: 'q_positive', interactive: 'source' }),
               ub(
                 'dn-ub',
                 [
                   s('lp3', '('),
                   fr(
                     'vt-frac',
-                    [s('kbt', 'k_B T', { role: 'fermi', symbolId: 'Vt' })],
-                    [s('q_den', 'q', { role: 'fermi', symbolId: 'q_neg', interactive: 'target' })],
-                    'Vt'
+                    [s('kbt', 'k_B T', { role: 'fermi', symbolId: 'kBT' })],
+                    [s('q_den', 'q', { role: 'fermi', symbolId: 'q_positive', interactive: 'target' })],
+                    'Vthermal'
                   ),
                   s('mun', '\\mu_n', { role: 'electron', symbolId: 'mun' }),
                   s('rp3', ')'),
@@ -770,19 +908,49 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               fr('dndx3', [s('dn_t3', 'dn')], [s('dx_t3', 'dx')], 'dndx'),
             ],
             interaction: { type: 'collide', sourceId: 'q_num', targetId: 'q_den' },
-            conditionWhisper: '$q$ 在分子与分母中约去，说明扩散驱动力来自热能量 $k_B T$',
+            conditionWhisper: '正元电荷 $q$ 在分子与分母中约去，说明扩散驱动力来自热能 $k_B T$',
           },
           {
             id: 'tr-5',
             tokens: [
               s('jn', 'J_{n,\\mathrm{diff}}', { role: 'electron', symbolId: 'Jn_diff' }),
               s('eq', '='),
-              s('kbt_f', 'k_B T', { role: 'fermi', symbolId: 'Vt' }),
+              s('kbt_f', 'k_B T', { role: 'fermi', symbolId: 'kBT' }),
               s('mun_f', '\\mu_n', { role: 'electron', symbolId: 'mun' }),
               fr('dndx_f', [s('dn_tf', 'dn')], [s('dx_tf', 'dx')], 'dndx'),
             ],
-            conditionWhisper: '出处：《半导体物理学》第8版 §5.6（第143页起）、§5.7（第147页起）· 非简并缓变浓度',
+            conditionWhisper: '出处：《半导体物理学》第8版 §5.6（p. 144–145 式 5-93）、§5.7（p. 147–148 式 5-123~5-125）· 非简并缓变浓度',
             liveReadout: (sn) => `$J_{n,\\mathrm{diff}} = ${sn.probe.JnDiff.toExponential(2)}\\text{ A/cm}^2$`,
+          },
+        ],
+      },
+      {
+        id: 'rw-fick',
+        label: '随机游走→菲克',
+        steps: [
+          {
+            id: 'rw-1',
+            tokens: [
+              s('sn', 'S_n', { role: 'donor', symbolId: 'Sn', interactive: 'source' }),
+              s('eq', '='),
+              fr('rwf', [s('num', '\\tfrac{1}{2}n_L A\\ell - \\tfrac{1}{2}n_R A\\ell')], [s('den', 'A\\,\\Delta t')]),
+            ],
+            interaction: { type: 'unfold', sourceId: 'sn' },
+            conditionWhisper: '一维随机游走模型：相邻间距 $\\ell$ 内各半数电子在 $\\Delta t$ 跳向左右，净穿越除以面积与时间',
+          },
+          {
+            id: 'rw-2',
+            tokens: [
+              s('sn', 'S_n', { role: 'donor', symbolId: 'Sn' }),
+              s('eq', '='),
+              s('neg', '-'),
+              ub('d_rw', [fr('df', [s('l2', '\\ell^2')], [s('dt2', '2\\Delta t')])], 'D_n', { symbolId: 'Dn', interactive: 'source' }),
+              s('dot', '\\cdot'),
+              fr('gr', [s('nr', 'n_R - n_L')], [s('ll', '\\ell')], 'dndx'),
+            ],
+            interaction: { type: 'approx', sourceId: 'd_rw', label: '取连续极限 ℓ → 0' },
+            conditionWhisper: '连续极限（$\\ell$ 远小于浓度变化尺度）得菲克第一定律 $S_n = -D_n\\,\\mathrm{d}n/\\mathrm{d}x$（3D 各向同性为 $\\frac{1}{3}v_{\\mathrm{th}}^2\\tau_m$）',
+            liveReadout: (sn) => `$D_n = ${sn.eq.Dn.toFixed(2)}\\text{ cm}^2/\\text{s}$`,
           },
         ],
       },
@@ -805,7 +973,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           {
             id: 'th-2',
             tokens: [
-              s('jn', 'J_n', { role: 'electron', symbolId: 'Jn_diff' }),
+              s('jn', 'J_n', { role: 'electron', symbolId: 'Jn_total', interactive: 'source' }),
               s('eq1', '='),
               s('q1', 'q n'),
               s('mun', '\\mu_n', { role: 'electron', symbolId: 'mun' }),
@@ -821,7 +989,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           {
             id: 'th-3',
             tokens: [
-              s('jp', 'J_p', { role: 'hole' }),
+              s('jp', 'J_p', { role: 'hole', symbolId: 'Jp_total' }),
               s('eq2', '='),
               s('q3', 'q p'),
               s('mup', '\\mu_p', { role: 'hole', symbolId: 'mup' }),
@@ -837,42 +1005,68 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
       },
       {
         id: 'einstein-derive',
-        label: '亲手推爱因斯坦',
+        label: '8步推爱因斯坦',
         steps: [
           {
             id: 'te-1',
             tokens: [
-              s('jn0', 'q n_0\\mu_n\\mathcal{E}', { role: 'field', symbolId: 'mun' }),
-              s('pl', '+'),
-              s('jdf', 'q D_n', { role: 'electron', symbolId: 'Dn' }),
-              s('dndx', '\\frac{dn_0}{dx}', { role: 'electron', symbolId: 'dndx', interactive: 'source' }),
-              s('eq', '= 0'),
+              s('ef', 'E_F', { role: 'fermi', symbolId: 'Ef' }),
+              s('efc', '= \\text{const}'),
+              s('arr', '\\;\\Rightarrow\\;'),
+              s('ec', 'E_c(x)'),
+              s('eceq', '= E_{c0} - q'),
+              s('ecp', '\\psi(x)', { role: 'field', symbolId: 'psiS' }),
             ],
-            interaction: { type: 'unfold', sourceId: 'dndx' },
-            conditionWhisper: '等温非简并热平衡下净电子电流恒为零：$J_n = 0$',
+            interaction: { type: 'convert', sourceId: 'ec', label: '对 x 求导' },
+            conditionWhisper: '第 1–2 步：等温热平衡下费米能级处处相等；电子势能 $-q\\psi$ 随静电势反号起伏',
           },
           {
             id: 'te-2',
             tokens: [
-              s('jn0', 'q n_0\\mu_n\\mathcal{E}', { role: 'field', symbolId: 'mun', interactive: 'source' }),
-              s('mn', '-'),
-              s('jdf', 'q D_n', { role: 'electron', symbolId: 'Dn' }),
-              fr('sub', [s('qne', 'q n_0\\mathcal{E}', { role: 'field', interactive: 'target' })], [s('kbt', 'k_B T', { role: 'fermi', symbolId: 'Vt' })]),
-              s('eq', '= 0'),
+              s('e', '\\mathcal{E}', { role: 'field', symbolId: 'Efield' }),
+              s('eeq', '= -\\frac{\\mathrm{d}\\psi}{\\mathrm{d}x}'),
+              s('arr', '\\;\\Rightarrow\\;'),
+              s('decl', '\\frac{\\mathrm{d}E_c}{\\mathrm{d}x} = +q'),
+              s('dec', '\\mathcal{E}', { role: 'field', symbolId: 'Efield', interactive: 'source' }),
             ],
-            interaction: { type: 'collide', sourceId: 'jn0', targetId: 'qne' },
-            conditionWhisper: '代入热平衡分布求导 $\\frac{\\mathrm{d}n_0}{\\mathrm{d}x} = -\\frac{q n_0\\mathcal{E}}{k_BT}$，约去公共因子 $q n_0\\mathcal{E}$',
+            interaction: { type: 'unfold', sourceId: 'dec' },
+            conditionWhisper: '第 3–4 步：电场定义为 $-\\mathrm{d}\\psi/\\mathrm{d}x$，因此导带坡度 $\\mathrm{d}E_c/\\mathrm{d}x = q\\mathcal{E}$',
           },
           {
             id: 'te-3',
+            tokens: [
+              s('n0', 'n_0(x)', { role: 'electron', symbolId: 'n0', interactive: 'source' }),
+              s('n0r', '= N_C\\exp\\!\\left(\\frac{E_F-E_c(x)}{k_BT}\\right)'),
+              s('arr', '\\;\\Rightarrow\\;'),
+              s('dn', '\\frac{\\mathrm{d}n_0}{\\mathrm{d}x}', { role: 'electron', symbolId: 'dndx' }),
+              s('dnr', '= -\\frac{q n_0\\mathcal{E}}{k_BT}'),
+            ],
+            interaction: { type: 'unfold', sourceId: 'n0' },
+            conditionWhisper: '第 5–6 步：对非简并玻尔兹曼分布链式求导并代入 $\\mathrm{d}E_c/\\mathrm{d}x = q\\mathcal{E}$',
+          },
+          {
+            id: 'te-4',
+            tokens: [
+              s('jn0', 'q n_0\\mu_n\\mathcal{E}', { role: 'field', symbolId: 'mun', interactive: 'source' }),
+              s('mn', '-'),
+              s('jdf', 'q D_n', { role: 'electron', symbolId: 'Dn' }),
+              fr('sub', [s('qne', 'q n_0\\mathcal{E}', { role: 'field', interactive: 'target' })], [s('kbt', 'k_B T', { role: 'fermi', symbolId: 'kBT' })]),
+              s('eq', '= 0'),
+            ],
+            interaction: { type: 'collide', sourceId: 'jn0', targetId: 'qne' },
+            conditionWhisper: '第 7 步：热平衡 $J_n = 0$，点击约去两侧公共因子 $q n_0\\mathcal{E}$',
+          },
+          {
+            id: 'te-5',
             tokens: [
               fr('r1', [s('dn', 'D_n', { role: 'electron', symbolId: 'Dn' })], [s('mn', '\\mu_n', { role: 'electron', symbolId: 'mun' })]),
               s('eq', '='),
               fr('r2', [s('dp', 'D_p', { role: 'hole', symbolId: 'Dp' })], [s('mp', '\\mu_p', { role: 'hole', symbolId: 'mup' })]),
               s('eq2', '='),
-              fr('r3', [s('kbt', 'k_B T', { role: 'fermi', symbolId: 'Vt' })], [s('q', 'q')]),
+              fr('r3', [s('kbt', 'k_B T', { role: 'fermi', symbolId: 'kBT' })], [s('q', 'q', { role: 'fermi', symbolId: 'q_positive' })]),
             ],
-            conditionWhisper: '出处：《半导体物理学》第8版 §5.7（第147页起）· 爱因斯坦关系式',
+            conditionWhisper: '第 8 步 · 出处：《半导体物理学》第8版 §5.7（p. 147–148 式 5-109~5-124）爱因斯坦关系式',
+            liveReadout: (sn) => `$D_n/\\mu_n = ${(sn.eq.Dn / sn.eq.muN * 1e3).toFixed(2)}\\text{ mV} = V_{\\mathrm{th}}$`,
           },
         ],
       },
@@ -927,14 +1121,16 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           {
             id: 'rq-1',
             tokens: [
-              s('n', 'n', { role: 'electron', symbolId: 'delta_EF', interactive: 'source' }),
-              s('eq1', '= n_i e^{(E_{Fn}-E_i)/k_BT}'),
-              s('dot', '\\cdot'),
-              s('p', 'p', { role: 'hole', symbolId: 'delta_EF', interactive: 'target' }),
-              s('eq2', '= n_i e^{(E_i-E_{Fp})/k_BT}'),
+              s('nl', 'n = n_i\\exp[\\,('),
+              s('n', 'E_{Fn}', { role: 'electron', symbolId: 'EFn', interactive: 'source' }),
+              s('nr', '-E_i)/(k_BT)\\,]'),
+              s('sep', '\\;;\\quad'),
+              s('pl', 'p = n_i\\exp[\\,(E_i-'),
+              s('p', 'E_{Fp}', { role: 'hole', symbolId: 'EFp', interactive: 'target' }),
+              s('pr', ')/(k_BT)\\,]'),
             ],
             interaction: { type: 'collide', sourceId: 'n', targetId: 'p' },
-            conditionWhisper: '非平衡下电子与空穴各自保持子平衡：分别定义 $E_{Fn}$ 与 $E_{Fp}$',
+            conditionWhisper: '分别写下电子与空穴的非平衡准费米表达式，再将两式逐边相乘！',
           },
           {
             id: 'rq-2',
@@ -944,8 +1140,48 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('ni2', 'n_i^2', { role: 'fermi', symbolId: 'ni' }),
               s('ex', 'e^{(E_{Fn}-E_{Fp})/k_BT}', { role: 'fermi', symbolId: 'delta_EF' }),
             ],
-            conditionWhisper: '出处：《半导体物理学》第8版 §5.3（张口越大，越远离热平衡，直接推动复合与光伏电压）',
+            conditionWhisper: '出处：《半导体物理学》第8版 §5.3（p. 130 式 5-11）· 张口越大越偏离热平衡',
             liveReadout: (sn) => `$E_{Fn}-E_{Fp} = ${sn.recomb.deltaEf_eV.toFixed(3)}\\text{ eV}$`,
+          },
+        ],
+      },
+      {
+        id: 'continuity-elim',
+        label: '连续性→扩散长度',
+        steps: [
+          {
+            id: 'ce-1',
+            tokens: [
+              s('dt', '\\frac{\\partial n}{\\partial t}', { role: 'fermi', symbolId: 'cont_eq', interactive: 'source' }),
+              s('eq', '='),
+              s('gn', 'g_n', { role: 'donor' }),
+              s('mn', '- U_n +'),
+              s('div', '\\frac{1}{q}\\frac{\\partial J_n}{\\partial x}', { role: 'electron', symbolId: 'Jn_diff' }),
+            ],
+            interaction: { type: 'eliminate', sourceId: 'dt', conditionLabel: '稳态 ∂n/∂t = 0' },
+            conditionWhisper: '控制体 $[x,x+\\Delta x]$ 守恒：电子 $J_n=(-q)S_n$ 与空穴 $J_p=(+q)S_p$ 反号，故散度项一正一负（刘恩科 p. 149 式 5-127~5-129）',
+          },
+          {
+            id: 'ce-2',
+            tokens: [
+              s('zero', '0 ='),
+              s('gn2', 'g_n', { role: 'donor', interactive: 'source' }),
+              s('mn2', '- \\frac{\\Delta n}{\\tau_n} + D_n\\frac{\\mathrm{d}^2\\Delta n}{\\mathrm{d}x^2}'),
+            ],
+            interaction: { type: 'eliminate', sourceId: 'gn2', conditionLabel: '样品内部无额外光产生 g_n = 0' },
+            conditionWhisper: '零场忽略漂移项并代入线性复合 $U_n=\\Delta n/\\tau_n$，再消去内部产生项 $g_n=0$',
+          },
+          {
+            id: 'ce-3',
+            tokens: [
+              s('ode', 'D_n\\frac{\\mathrm{d}^2\\Delta n}{\\mathrm{d}x^2} = \\frac{\\Delta n}{\\tau_n}', { role: 'electron', interactive: 'source' }),
+              s('arr', '\\;\\Rightarrow\\;'),
+              s('ln', 'L_n', { role: 'donor', symbolId: 'Ln' }),
+              s('lneq', '= \\sqrt{D_n\\tau_n}'),
+            ],
+            interaction: { type: 'boundary', sourceId: 'ode', label: '代入厚样品边界 Δn(∞)=0' },
+            conditionWhisper: '出处：《半导体物理学》第8版 §5.6（p. 144–145 式 5-81~5-84, 5-94）· 厚样品得 $e^{-x/L_n}$，有限宽度 $W$ 得 $\\sinh$',
+            liveReadout: (sn) => `$${sn.recomb.lengthSymbol} = ${sn.recomb.L_um.toFixed(1)}\\text{ μm}$`,
           },
         ],
       },
@@ -1059,8 +1295,8 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
             tokens: [
               s('vd', 'V_D', { role: 'field', symbolId: 'Vd' }),
               s('eq', '='),
-              fr('vt', [s('kbt', 'k_B T', { role: 'fermi', symbolId: 'Vt' })], [s('q', 'q')]),
-              s('ln', '\\ln\\!\\left(\\frac{N_A N_D}{n_i^2}\\right)', { role: 'donor', symbolId: 'ni' }),
+              fr('vt', [s('kbt', 'k_B T', { role: 'fermi', symbolId: 'kBT' })], [s('q', 'q', { role: 'fermi', symbolId: 'q_positive' })], 'Vthermal'),
+              s('ln', '\\ln\\!\\left(\\frac{N_A N_D}{n_i^2}\\right)', { role: 'donor', symbolId: 'ln_doping_ratio' }),
             ],
             conditionWhisper: '出处：《半导体物理学》第8版 §6.1.4；《半导体器件物理》第2章 §2.1（充分电离非简并同质结）',
             liveReadout: (sn) => `$V_D = ${(sn.pn?.Vd ?? 0).toFixed(3)}\\text{ V}$`,
@@ -1076,18 +1312,28 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
             tokens: [
               fr('de', [s('d1', '\\mathrm{d}\\mathcal{E}')], [s('d2', '\\mathrm{d}x')]),
               s('eq', '='),
-              fr('rs', [s('rh', '\\rho', { role: 'acceptor', symbolId: 'rho' })], [s('ep', '\\varepsilon_s')]),
-              s('sep', ',\\;'),
-              s('ef', '\\mathcal{E} = -\\tfrac{\\mathrm{d}\\varphi}{\\mathrm{d}x}'),
-              s('arr', '\\Rightarrow'),
-              fr('d2p', [s('p1', '\\mathrm{d}^2\\varphi')], [s('p2', '\\mathrm{d}x^2')]),
-              s('eq2', '= -'),
-              fr('rs2', [s('rh2', '\\rho', { role: 'acceptor', symbolId: 'rho' })], [s('ep2', '\\varepsilon_s')]),
+              fr('rs', [s('rh', '\\rho', { role: 'acceptor', symbolId: 'rho_space', interactive: 'source' })], [s('ep', '\\varepsilon_s')]),
+              s('sep', ',\\quad'),
+              s('neu', 'N_A x_p = N_D x_n', { role: 'donor' }),
             ],
-            conditionWhisper: '空间电荷密度 $\\rho = q(p - n + N_D^+ - N_A^-)$：四拍依次积分出电场 $\\mathcal{E}$、电势 $\\varphi$ 与能带弯曲 $-q\\varphi$',
+            interaction: { type: 'integrate', sourceId: 'rh', label: '积分空间电荷密度得三角形电场' },
+            conditionWhisper: '第 1 拍：空间电荷 $\\rho = q(p - n + N_D^+ - N_A^-)$ 与耗尽区总电荷守恒 $N_A x_p = N_D x_n$',
           },
           {
             id: 'pp-2',
+            tokens: [
+              s('em', '|\\mathcal{E}_m|', { role: 'field', symbolId: 'Efield', interactive: 'source' }),
+              s('eq1', '='),
+              fr('emf', [s('qnx', 'q N_A x_p', { role: 'acceptor', symbolId: 'rho_space' })], [s('eps', '\\varepsilon_s')]),
+              s('sep', ',\\quad'),
+              s('dv', 'V_D - V', { role: 'field', symbolId: 'Vd' }),
+              s('eq2', '= \\tfrac{1}{2}|\\mathcal{E}_m|W'),
+            ],
+            interaction: { type: 'integrate', sourceId: 'em', label: '求三角形电场面积得电势差 V_D - V' },
+            conditionWhisper: '第 2–3 拍：三角形电场峰值 $|\\mathcal{E}_m|$ 下的面积即为结区总电势降 $V_D - V$，再乘 $(-q)$ 翻成能带弯曲',
+          },
+          {
+            id: 'pp-3',
             tokens: [
               s('w', 'W', { role: 'field', symbolId: 'W_dep' }),
               s('eq', '='),
@@ -1097,7 +1343,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('eq2', '='),
               fr('cjf', [s('eps', '\\varepsilon_s')], [s('wd', 'W', { role: 'field', symbolId: 'W_dep' })]),
             ],
-            conditionWhisper: '出处：《半导体物理学》第8版 §6.1.2、§6.3.2（电中性 $N_A x_p = N_D x_n$，峰值 $|\\mathcal{E}_m|=2(V_D-V)/W$）',
+            conditionWhisper: '第 4 拍 · 出处：《半导体物理学》第8版 p. 174 式 (6-75)~(6-80)；§6.3.2 势垒电容（仅突变结耗尽近似 $V < V_D$ 成立）',
             liveReadout: (sn) => `$W = ${(sn.pn?.W_um ?? 0).toFixed(2)}\\text{ μm},\\; C_j' = ${(sn.pn?.Cj_nFcm2 ?? 0).toFixed(1)}\\text{ nF/cm}^2$`,
           },
         ],
@@ -1124,7 +1370,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('j', 'J', { role: 'electron' }),
               s('eq', '='),
               s('js', 'J_s', { role: 'fermi', symbolId: 'Js_sat' }),
-              s('ex', '(e^{qV/k_BT}-1)', { role: 'field', symbolId: 'Vt' }),
+              s('ex', '(e^{qV/k_BT}-1)', { role: 'field', symbolId: 'Vthermal' }),
             ],
             conditionWhisper: '出处：《半导体物理学》第8版 §6.2.2；《半导体器件物理》第2章 §2.2（边界扩散流叠加）',
             liveReadout: (sn) => `$J = ${(sn.pn?.J_mAcm2 ?? 0).toExponential(2)}\\text{ mA/cm}^2$`,
@@ -1258,16 +1504,17 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           {
             id: 'ms-1',
             tokens: [
-              s('pb', '\\phi_{Bn}', { role: 'field', symbolId: 'phiBn' }),
+              s('pb', '\\phi_{Bn}', { role: 'field', symbolId: 'phiBn', interactive: 'source' }),
               s('eq1', '= \\phi_m - \\chi_{\\mathrm{Si}}'),
               s('sep', ',\\quad'),
               s('pp', '\\phi_{Bp}', { role: 'hole', symbolId: 'phiBp' }),
               s('eq2', '='),
-              fr('egf', [s('eg', 'E_g', { role: 'lattice', symbolId: 'Eg' })], [s('q', 'q')]),
+              fr('egf', [s('eg', 'E_g', { role: 'lattice', symbolId: 'Eg' })], [s('q', 'q', { role: 'fermi', symbolId: 'q_positive' })]),
               s('mn', '-'),
               s('pb2', '\\phi_{Bn}', { role: 'field', symbolId: 'phiBn' }),
             ],
-            conditionWhisper: '理想肖特基-莫特接触：同材质下 N/P 势垒互补相加等于 $E_g/q$',
+            interaction: { type: 'unfold', sourceId: 'pb' },
+            conditionWhisper: '理想肖特基-莫特接触：统一电势单位下 N/P 势垒严格互补 $\\phi_{Bn} + \\phi_{Bp} = E_g/q$',
             liveReadout: (sn) => `$\\phi_{Bn}=${(sn.ms?.phiBn ?? 0).toFixed(2)}\\text{ eV},\\; \\phi_{Bp}=${(sn.ms?.phiBp ?? 0).toFixed(2)}\\text{ eV}$`,
           },
           {
@@ -1334,21 +1581,23 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           {
             id: 'jf-1',
             tokens: [
-              s('w', 'w(x)', { role: 'acceptor', symbolId: 'Vp' }),
+              s('w', 'w(x)', { role: 'acceptor', symbolId: 'Vp', interactive: 'source' }),
               s('eq', '='),
               s('rt', '\\sqrt{\\frac{2\\varepsilon_s[V_D - V_{GS} + V(x)]}{q N_D}}', { role: 'field' }),
             ],
-            conditionWhisper: '对称双栅半厚度 $a$（或单栅有效厚度）：沟道电压 $V(x)$ 沿源到漏递增，耗尽层呈楔形',
+            interaction: { type: 'integrate', sourceId: 'w', label: '令耗尽边界触底 w(x) = a 解 V_P0' },
+            conditionWhisper: '对称双栅半厚度 $a$（全厚 $2a$，电导系数 $2$）：沟道电压 $V(x)$ 沿源到漏递增，耗尽层呈楔形',
           },
           {
             id: 'jf-2',
             tokens: [
-              ub('vpu', [s('vd', 'V_D', { role: 'field', symbolId: 'Vd' }), s('mn', '-'), s('vgsoff', 'V_{GS(\\mathrm{off})}', { role: 'fermi' })], 'V_P', { symbolId: 'Vp' }),
+              ub('vpu', [s('vd', 'V_D', { role: 'field', symbolId: 'Vd' }), s('mn', '-'), s('vgsoff', 'V_{GS(\\mathrm{off})}', { role: 'fermi' })], 'V_{P0}', { symbolId: 'Vp0_jfet' }),
               s('eq', '='),
-              fr('vpf', [s('qnda', 'q\\,N_D\\,a^2', { role: 'donor', symbolId: 'rho' })], [s('eps', '2\\varepsilon_s')]),
+              fr('vpf', [s('qnda', 'q\\,N_D\\,a^2', { role: 'donor', symbolId: 'Vp0_jfet', interactive: 'source' })], [s('eps', '2\\varepsilon_s')]),
             ],
-            conditionWhisper: '出处：《半导体器件物理》第2版 第5章 §5.1–5.6',
-            liveReadout: (sn) => `$V_P = ${(sn.fet?.Vp ?? 0).toFixed(2)}\\text{ V}$`,
+            interaction: { type: 'approx', sourceId: 'qnda', label: '代入单边突变耗尽近似 w=a' },
+            conditionWhisper: '出处：《半导体器件物理》第2版 p. 174 式 (5-2-1)~(5-2-6)（对称双栅全厚 $2a$，系数 $2$）',
+            liveReadout: (sn) => `$V_{P0} = ${(sn.fet?.Vp0 ?? 0).toFixed(2)}\\text{ V},\\; V_{GS(\\mathrm{off})} = ${(sn.fet?.VgsOff ?? 0).toFixed(2)}\\text{ V}$`,
           },
         ],
       },
@@ -1359,13 +1608,14 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           {
             id: 'ji-1',
             tokens: [
-              s('id', 'I_D', { role: 'electron' }),
+              s('id', 'I_D', { role: 'electron', interactive: 'source' }),
               s('eq', '= 2q'),
               s('mu', '\\mu_n', { role: 'electron', symbolId: 'mun' }),
               s('nz', 'N_D Z\\big[a - w(x)\\big]'),
               fr('dv', [s('d1', 'dV')], [s('d2', 'dx')]),
             ],
-            conditionWhisper: '沿对称双栅沟道积分得到输出特性曲线 $I_D\\text{–}V_{DS}$',
+            interaction: { type: 'integrate', sourceId: 'id', label: '沿沟道 [0, L] 积分输出与转移特性' },
+            conditionWhisper: '沿对称双栅沟道积分得到完整输出特性 $I_D\\text{–}V_{DS}$（漏端夹断 $\\neq$ 截止）',
           },
           {
             id: 'ji-2',
@@ -1395,12 +1645,22 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           {
             id: 'mf-1',
             tokens: [
-              s('vth', 'V_{GS(\\mathrm{off})}', { role: 'field', symbolId: 'Vp' }),
-              s('eq', '= (\\phi_{Bn} - V_n) -'),
-              fr('mpf', [s('qnda', 'q\\,N_D\\,a^2', { role: 'donor' })], [s('eps', '2\\varepsilon_s')]),
+              s('vth', 'V_{GS(\\mathrm{off})}', { role: 'field', symbolId: 'Vp', interactive: 'source' }),
+              s('eq', '= V_D -'),
+              fr('mpf', [s('qnda', 'q\\,N_D\\,a^2', { role: 'donor', symbolId: 'Vp0_jfet' })], [s('eps', '2\\varepsilon_s')]),
             ],
-            conditionWhisper: '出处：《半导体器件物理》第2版 第5章 §5.7–5.9（$V_{GS(\\mathrm{off})}<0$ 常开耗尽型，$>0$ 常关增强型）',
+            interaction: { type: 'boundary', sourceId: 'vth', label: '判别耗尽型 V_P0 > V_D 与增强型 V_P0 < V_D' },
+            conditionWhisper: '单顶栅 MESFET（无下栅，电流系数为双栅 JFET 一半）· 孟庆巨 p. 184–185 式 (5-7-1)',
             liveReadout: (sn) => `$I_G = ${(sn.fet?.Ig_mA ?? 0).toFixed(3)}\\text{ mA}\\;(${sn.fet?.modeType === 'depletion' ? '耗尽型' : '增强型'})$`,
+          },
+          {
+            id: 'mf-2',
+            tokens: [
+              s('dep', 'V_{P0} > V_D \\Rightarrow V_{GS(\\mathrm{off})} < 0', { role: 'donor' }),
+              s('sep', '\\quad\\big|\\quad'),
+              s('enh', 'V_{P0} < V_D \\Rightarrow V_{GS(\\mathrm{off})} > 0', { role: 'electron' }),
+            ],
+            conditionWhisper: '调低沟道厚度 $a$ 或掺杂 $N_D$、调高金属功函数 $\\phi_m$，可将常开耗尽型切换为常关增强型（§5.7–5.9）',
           },
         ],
       },
@@ -1436,7 +1696,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           {
             id: 'mv-1',
             tokens: [
-              s('cox', 'C_{\\mathrm{ox}}', { role: 'lattice', symbolId: 'Cox' }),
+              s('cox', 'C_{\\mathrm{ox}}', { role: 'lattice', symbolId: 'Cox', interactive: 'source' }),
               s('eq1', '='),
               fr('cf1', [s('e1', '\\varepsilon_{\\mathrm{ox}}')], [s('t1', 't_{\\mathrm{ox}}')]),
               s('sep1', ',\\;'),
@@ -1446,7 +1706,8 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('vfb', 'V_{FB}', { role: 'fermi', symbolId: 'Vfb' }),
               s('eq3', '= \\phi_{ms} - \\tfrac{Q_{\\mathrm{ox}}}{C_{\\mathrm{ox}}}'),
             ],
-            conditionWhisper: '等效氧化层正电荷使 $V_{FB}$ 与整条 $C\\text{–}V$ 曲线左移（《半导体物理学》第8版 §8.3.2–8.3.3）',
+            interaction: { type: 'unfold', sourceId: 'cox' },
+            conditionWhisper: '等效氧化层正电荷使 $V_{FB}$ 与整条 $C\\text{–}V$ 曲线左移（《半导体物理学》第8版 p. 221 式 8-72~8-73）',
             liveReadout: (sn) => `$V_{FB}=${(sn.mos?.Vfb ?? 0).toFixed(2)}\\text{ V},\\; C_{\\mathrm{ox}}=${(sn.mos?.Cox_nFcm2 ?? 0).toFixed(0)}\\text{ nF/cm}^2$`,
           },
           {
@@ -1476,9 +1737,10 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
             tokens: [
               s('vt', 'V_T', { role: 'fermi', symbolId: 'Vt_mos' }),
               s('eq', '= V_{FB} + 2\\psi_B +'),
-              fr('qdf', [s('qdm', '\\sqrt{4\\varepsilon_s q N_A\\psi_B}', { role: 'acceptor', symbolId: 'rho' })], [s('cox2', 'C_{\\mathrm{ox}}', { role: 'lattice', symbolId: 'Cox' })]),
+              fr('qdf', [s('qdm', '\\sqrt{4\\varepsilon_s q N_A\\psi_B}', { role: 'acceptor', symbolId: 'Qd_max_mos', interactive: 'source' })], [s('cox2', 'C_{\\mathrm{ox}}', { role: 'lattice', symbolId: 'Cox' })]),
             ],
-            conditionWhisper: '强反型临界判据 $\\psi_s = 2\\psi_B$（《半导体器件物理》第2版 第6章 §6.2–6.3）',
+            interaction: { type: 'boundary', sourceId: 'qdm', label: '代入强反型起始 ψ_s = 2ψ_B' },
+            conditionWhisper: '出处：《半导体器件物理》第2版 p. 209 式 (6-4-11)；《半导体物理学》第8版 p. 209 式 (8-15)~(8-22)',
             liveReadout: (sn) => `$V_T = ${(sn.mos?.Vt_threshold ?? 0).toFixed(3)}\\text{ V}$`,
           },
         ],
@@ -1490,7 +1752,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           {
             id: 'mc-1',
             tokens: [
-              s('c', 'C', { role: 'donor' }),
+              s('c', 'C', { role: 'donor', interactive: 'source' }),
               s('eq', '='),
               fr('cf', [s('num', 'C_{\\mathrm{ox}} C_d', { role: 'lattice', symbolId: 'Cd_mos' })], [s('den', 'C_{\\mathrm{ox}} + C_d')]),
               s('sep', ',\\quad'),
@@ -1498,8 +1760,18 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('eq2', '='),
               fr('cdf', [s('es', '\\varepsilon_s')], [s('wd', 'W_d')]),
             ],
-            conditionWhisper: '出处：《半导体物理学》第8版 §8.3.1；《半导体器件物理》第2版 §6.4（强反型下低频回升至 $C_{\\mathrm{ox}}$，高频卡在 $C_{\\min}$）',
+            interaction: { type: 'approx', sourceId: 'c', label: '对比强反型下低频/高频交流信号响应' },
+            conditionWhisper: '串联总电容（《半导体物理学》第8版 p. 217 式 8-61~8-66）；理想栅氧不传导直流电',
             liveReadout: (sn) => `$C_{\\mathrm{LF}}/C_{\\mathrm{ox}}=${(sn.mos?.Clf_norm ?? 0).toFixed(2)},\\; C_{\\mathrm{HF}}/C_{\\mathrm{ox}}=${(sn.mos?.Chf_norm ?? 0).toFixed(2)}$`,
+          },
+          {
+            id: 'mc-2',
+            tokens: [
+              s('lf', 'C_{\\mathrm{LF}} \\to C_{\\mathrm{ox}}', { role: 'donor' }),
+              s('sep', '\\quad\\big|\\quad'),
+              s('hf', 'C_{\\mathrm{HF}} \\to C_{\\min} = \\frac{C_{\\mathrm{ox}} C_{d,\\min}}{C_{\\mathrm{ox}}+C_{d,\\min}}', { role: 'field' }),
+            ],
+            conditionWhisper: '孤立 MOS 靠耗尽层热产生提供反型少子：低频跟得上交流变化回升至 $C_{\\mathrm{ox}}$，高频来不及产生复合停在 $C_{\\min}$',
           },
         ],
       },
@@ -1525,9 +1797,19 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               ub('qn', [s('c', 'C_{\\mathrm{ox}}[V_{GS}-V_T-V(x)]', { role: 'electron', symbolId: 'Qn', interactive: 'source' })], '|Q_n(x)|'),
               fr('dv', [s('d1', 'dV')], [s('d2', 'dx')]),
             ],
-            interaction: { type: 'unfold', sourceId: 'c' },
-            conditionWhisper: '设 $K_n = \\frac{W}{L}\\mu_n C_{\\mathrm{ox}}$，沿沟道从 $0$ 到 $L$、电位从 $0$ 到 $V_{DS}$ 积分',
+            interaction: { type: 'convert', sourceId: 'c', label: '分离变量：改以沟道电位 V 为积分变量' },
+            conditionWhisper: '因 $V(x)$ 随 $x$ 非线性而 $|Q_n(V)|$ 随 $V$ 严格线性，故改对电位 $V\\in[0,V_{DS}]$ 积分（孟庆巨 p. 214 式 6-5-1~6-5-4）',
             liveReadout: (sn) => `$K_n=${(sn.mosfet?.Kn_mAV2 ?? 0).toFixed(2)}\\text{ mA/V}^2,\\; I_D=${(sn.mosfet?.Id_mA ?? 0).toFixed(2)}\\text{ mA}$`,
+          },
+          {
+            id: 'mfet-2',
+            tokens: [
+              s('lhs', '\\int_0^L I_D\\,\\mathrm{d}x', { role: 'electron', symbolId: 'Id_mos' }),
+              s('eq', '= W\\mu_{\\mathrm{eff}}\\int_0^{V_{DS}}'),
+              s('qnv', 'C_{\\mathrm{ox}}(V_{GS}-V_T-V)\\,\\mathrm{d}V', { role: 'donor', symbolId: 'Qn', interactive: 'source' }),
+            ],
+            interaction: { type: 'integrate', sourceId: 'qnv', label: '计算 |Q_n(V)|-V 梯形面积' },
+            conditionWhisper: '将空间沟道轮廓动态映射为 $|Q_n|\\text{–}V$ 直线梯形，积分面积直接等于矩形减三角形',
           },
           {
             id: 'mfet-3',
@@ -1556,7 +1838,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('gm', 'g_m', { role: 'fermi', symbolId: 'gm_mos' }),
               s('eq2', '= \\tfrac{\\partial I_D}{\\partial V_{GS}} = K_n(V_{GS}-V_T)'),
             ],
-            conditionWhisper: '饱和条件 $V_{DS,\\mathrm{sat}} = V_{GS} - V_T$（《半导体器件物理》第2版 §6.7–6.9）',
+            conditionWhisper: '饱和条件 $V_{DS,\\mathrm{sat}} = V_{GS} - V_T$（《半导体器件物理》第2版 p. 216 式 6-5-9、p. 218 式 6-6-4~6-6-6）',
             liveReadout: (sn) => `$g_m = ${(sn.mosfet?.gm_mS ?? 0).toFixed(2)}\\text{ mS}$`,
           },
         ],
@@ -1573,7 +1855,8 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('k', 'K_n', { role: 'lattice', symbolId: 'Kn_mos' }),
               s('rest', '(V_{GS}-V_T)^2 (1 + \\lambda V_{DS})'),
             ],
-            conditionWhisper: '出处：《半导体器件物理》第2版 第6章 §6.10（饱和区输出曲线不再完全水平，存在有限输出电阻）',
+            interaction: { type: 'approx', sourceId: 'rest', label: '纳入饱和区沟道长度调制 ΔL/L' },
+            conditionWhisper: '出处：《半导体器件物理》第2版 p. 217 沟道长度调制效应（饱和区输出曲线存在有限斜率）',
           },
         ],
       },
@@ -1593,25 +1876,42 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           {
             id: 'sv-1',
             tokens: [
-              s('j', 'J', { role: 'electron' }),
+              s('j', 'J', { role: 'electron', symbolId: 'J_solar', interactive: 'source' }),
               s('eq', '='),
               s('js', 'J_s(e^{qV/k_BT}-1)', { role: 'fermi', symbolId: 'Js_sat' }),
               s('mn', '-'),
               s('jl', 'J_L', { role: 'donor', symbolId: 'JL_photo' }),
             ],
-            conditionWhisper: '内建电场反向收集光生电子空穴对：把暗态 PN 结曲线整体下移 $J_L$ 进入发电第四象限',
+            interaction: { type: 'boundary', sourceId: 'j', label: '令开路条件 J = 0 解 V_oc' },
+            conditionWhisper: '内建电场反向收集光生电子空穴对：把暗态 PN 结曲线整体下移 $J_L$（刘恩科 p. 291 式 10-55~10-57；孟庆巨 p. 253 式 8-2-1, 8-3-1）',
             liveReadout: (sn) => `$J_{sc}=${(sn.solar?.Jsc_mAcm2 ?? 0).toFixed(1)}\\text{ mA/cm}^2,\\; P_{\\max}=${(sn.solar?.Pmax_mWcm2 ?? 0).toFixed(1)}\\text{ mW/cm}^2$`,
           },
           {
             id: 'sv-2',
             tokens: [
-              s('voc', 'V_{oc}', { role: 'electron', symbolId: 'Voc' }),
+              s('voc', 'V_{oc}', { role: 'electron', symbolId: 'Voc', interactive: 'source' }),
               s('eq', '\\approx'),
-              fr('vt', [s('kbt', 'k_B T', { role: 'fermi', symbolId: 'Vt' })], [s('q', 'q')]),
+              fr('vt', [s('kbt', 'k_B T', { role: 'fermi', symbolId: 'kBT' })], [s('q', 'q', { role: 'fermi', symbolId: 'q_positive' })]),
               s('ln', '\\ln\\!\\left(\\frac{J_L}{J_s} + 1\\right)', { role: 'donor', symbolId: 'Js_sat' }),
             ],
-            conditionWhisper: '出处：《半导体物理学》第8版 §10.4；《半导体器件物理》第2版 第8章（升温让 $J_s\\propto n_i^2$ 暴涨，反而拉低 $V_{oc}$）',
+            interaction: { type: 'convert', sourceId: 'voc', label: '对输出功率 P(V) = -J(V)V 求极大值' },
+            conditionWhisper: '出处：《半导体物理学》第8版 p. 291–292 式 (10-59)~(10-60)；《半导体器件物理》第2版 p. 254–255 式 (8-3-3), (8-4-5)',
             liveReadout: (sn) => `$V_{oc}=${(sn.solar?.Voc_V ?? 0).toFixed(3)}\\text{ V},\\; FF=${((sn.solar?.FF ?? 0) * 100).toFixed(1)}\\%$`,
+          },
+          {
+            id: 'sv-3',
+            tokens: [
+              s('pv', 'P(V) = -'),
+              s('pvv', 'J', { role: 'donor', symbolId: 'J_solar' }),
+              s('pvr', '(V)V'),
+              s('sep1', ',\\;'),
+              s('mp', '\\left.\\tfrac{\\mathrm{d}P}{\\mathrm{d}V}\\right|_{V_{mp}}=0'),
+              s('sep2', ',\\;'),
+              s('ff', '\\mathrm{FF} ='),
+              fr('fff', [s('ffn', 'V_{mp}|J_{mp}|')], [s('ffv', 'V_{oc}', { role: 'electron', symbolId: 'Voc' }), s('ffj', 'J_{sc}', { role: 'donor', symbolId: 'JL_photo' })]),
+            ],
+            conditionWhisper: '最大功率点 $(V_{mp}, J_{mp})$ 对应第四象限最大内接矩形面积，填充因子恒满足 $0 < \\mathrm{FF} < 1$（孟庆巨 p. 254–255 式 8-4-1~8-4-5）',
+            liveReadout: (sn) => `$V_{mp}=${(sn.solar?.Vmp_V ?? 0).toFixed(3)}\\text{ V},\\; P_{\\max}=${(sn.solar?.Pmax_mWcm2 ?? 0).toFixed(1)}\\text{ mW/cm}^2,\\; \\mathrm{FF}=${((sn.solar?.FF ?? 0) * 100).toFixed(1)}\\%$`,
           },
         ],
       },

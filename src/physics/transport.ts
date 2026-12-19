@@ -33,6 +33,7 @@ export interface TransportProfile {
   LpUm: number;
   tauN_us: number;
   selfConsistentEquilibrium: boolean;
+  illuminatedNonEquilibrium: boolean;
 }
 
 export interface TransportInput {
@@ -43,7 +44,7 @@ export interface TransportInput {
   gradStrength: number; // 0..1 carrier/doping gradient strength
   lightFlux: number; // 0..1 optical generation on left side (u = -1)
   tauN_us: number; // minority/excess carrier lifetime in us
-  equilibriumBalance: boolean; // If true: non-uniform doping self-built field balances diffusion (J_n = 0)
+  equilibriumBalance: boolean; // If true (and dark): non-uniform doping self-built field balances diffusion (J_n = 0)
   uniformPhotoDeltaN?: number; // Optional uniform excess pair density from diegetic lamp
   samples?: number;
 }
@@ -182,9 +183,12 @@ export function solveTransport(input: TransportInput): TransportProfile {
   const ei: number[] = [];
   const efn: number[] = [];
   const efp: number[] = [];
+  const illuminatedNonEquilibrium = photoUniform > 0 || input.lightFlux > 0;
+  const selfConsistentEquilibrium = input.equilibriumBalance && !illuminatedNonEquilibrium;
+
   for (let i = 0; i < N; i++) {
     psi[i] -= psiMid;
-    const eiVal = -psi[i]; // E_i = -q * psi (in eV numerically equal to -psi)
+    const eiVal = eq.ei_eV - psi[i]; // E_i = E_i,ref - q * psi
     ei.push(eiVal);
     ec.push(eiVal + eq.Eg / 2);
     ev.push(eiVal - eq.Eg / 2);
@@ -223,6 +227,7 @@ export function solveTransport(input: TransportInput): TransportProfile {
     LnUm,
     LpUm,
     tauN_us: input.tauN_us,
-    selfConsistentEquilibrium: input.equilibriumBalance,
+    selfConsistentEquilibrium,
+    illuminatedNonEquilibrium,
   };
 }

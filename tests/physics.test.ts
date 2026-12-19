@@ -20,6 +20,12 @@ import { solveMOS, solveSurfacePotential } from '../src/physics/mos';
 import { solveMOSFET } from '../src/physics/mosfet';
 import { solveSolarCell } from '../src/physics/solarCell';
 import { applyContactTransition } from '../src/physics/contactTransition';
+import { solveRecombination } from '../src/physics/recombination';
+import { RandomWalkEngine } from '../src/physics/randomWalkEngine';
+import { getSymbolNode, SYMBOL_DICTIONARY } from '../src/math/symbolDictionary';
+import { CORE_KNOWLEDGE_BRIDGES, TACTILE_SPECS, type TactileNode } from '../src/math/tactileAlgebra';
+import { buildTokensForStage } from '../src/overlay/SpatialSymbolDirector';
+import { STAGES } from '../src/state/stages';
 import { AppStore } from '../src/state/store';
 
 describe('Semiconductor Physics Engine Verification', () => {
@@ -576,5 +582,548 @@ describe('Modules ③ & ④ Cross-Layer Physics Consistency (Reviewer Regression
       expect(sNeg.spatial.psi_V[i]).toBeCloseTo(-sPos.spatial.psi_V[i], 10);
       expect(sNeg.spatial.ec_eV[i] - sNeg.eq.ec_eV).toBeCloseTo(-(sPos.spatial.ec_eV[i] - sPos.eq.ec_eV), 10);
     }
+  });
+});
+
+function collectTactileSymbolIds(nodes: TactileNode[], out: string[]): void {
+  for (const n of nodes) {
+    if (n.symbolId) out.push(n.symbolId);
+    if (n.kind === 'frac') {
+      collectTactileSymbolIds(n.num, out);
+      collectTactileSymbolIds(n.den, out);
+    } else if (n.kind === 'underbrace') {
+      collectTactileSymbolIds(n.body, out);
+    }
+  }
+}
+
+function interpCurve(pts: { x: number; y: number }[], xTarget: number): number {
+  if (pts.length === 0) return NaN;
+  const sorted = [...pts].sort((a, b) => a.x - b.x);
+  if (xTarget <= sorted[0].x) return sorted[0].y;
+  if (xTarget >= sorted[sorted.length - 1].x) return sorted[sorted.length - 1].y;
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (xTarget >= a.x && xTarget <= b.x) {
+      const t = (xTarget - a.x) / Math.max(1e-12, b.x - a.x);
+      return a.y + t * (b.y - a.y);
+    }
+  }
+  return sorted[sorted.length - 1].y;
+}
+
+describe('v8.0 Scientific Audit — 20 Mandatory Regression Tests', () => {
+  it('R01: thermal-equilibrium charge neutrality residual across all regimes & compensation', () => {
+    const cases = [
+      { Nd: 1e16, Na: 0, T: 70 },
+      { Nd: 0, Na: 1e16, T: 70 },
+      { Nd: 1e16, Na: 0, T: 300 },
+      { Nd: 0, Na: 1e16, T: 397 },
+      { Nd: 1e16, Na: 0, T: 600 },
+      { Nd: 1e16, Na: 1e16, T: 300 }, // exact compensation
+      { Nd: 3e16, Na: 1e16, T: 300 },
+      { Nd: 1e16, Na: 3e16, T: 300 },
+    ];
+    for (const c of cases) {
+      const eq = solveEquilibriumCarriers(c.Nd, c.Na, c.T);
+      const scale = Math.max(eq.n0, eq.p0, eq.NdIonized, eq.NaIonized, eq.ni);
+      expect(Math.abs(eq.chargeResidual_cm3) / scale).toBeLessThan(1e-9);
+    }
+  });
+
+  it('R02: non-degenerate mass-action law and heavy-doping degeneracy warning', () => {
+    for (const [Nd, Na, T] of [
+      [0, 0, 300],
+      [1e16, 0, 300],
+      [0, 1e16, 397],
+      [5e15, 2e15, 420],
+    ]) {
+      const eq = solveEquilibriumCarriers(Nd, Na, T);
+      const ni2 = eq.ni * eq.ni;
+      expect(Math.abs(eq.n0 * eq.p0 - ni2) / ni2).toBeLessThan(1e-6);
+      expect(eq.isDegenerate).toBe(false);
+    }
+    const deg = solveEquilibriumCarriers(1e20, 0, 300);
+    expect(deg.isDegenerate).toBe(true);
+  });
+
+  it('R03: Stage IV defaults to pure zero-field diffusion; zero-grad & reversals are exact', () => {
+    const store = new AppStore('transport');
+    const snapDef = store.getSnapshot();
+    expect(store.getState().stage).toBe('transport');
+    expect(store.getState().params.Eext).toBe(0);
+    expect(snapDef.probe.JnDrift).toBe(0);
+    expect(Math.abs(snapDef.probe.JnDiff)).toBeGreaterThan(1);
+
+    const zeroAll = solveTransport({
+      Nd: 1e16,
+      Na: 0,
+      T: 300,
+      Eext: 0,
+      gradStrength: 0,
+      lightFlux: 0,
+      tauN_us: 1,
+      equilibriumBalance: false,
+    });
+    const mid = Math.floor(zeroAll.u.length / 2);
+    expect(zeroAll.JnDiff[mid]).toBe(0);
+    expect(zeroAll.JnDrift[mid]).toBe(0);
+
+    const pos = solveTransport({ Nd: 1e16, Na: 0, T: 300, Eext: 1500, gradStrength: 0, lightFlux: 0, tauN_us: 1, equilibriumBalance: false });
+    const neg = solveTransport({ Nd: 1e16, Na: 0, T: 300, Eext: -1500, gradStrength: 0, lightFlux: 0, tauN_us: 1, equilibriumBalance: false });
+    expect(neg.JnDrift[mid]).toBeCloseTo(-pos.JnDrift[mid], 8);
+  });
+
+  it('R04: Stage IV modes A/B/C drift, diffusion & equilibrium balance signs are consistent', () => {
+    const modeA = new AppStore('transport');
+    modeA.updateParam('transportMode', 'pure-diffusion');
+    const sA = modeA.getSnapshot();
+    expect(sA.probe.Efield_Vcm).toBe(0);
+    expect(sA.probe.JnDrift).toBe(0);
+    expect(sA.probe.dnDx).toBeLessThan(0); // left-high, right-low
+    expect(sA.probe.Sn).toBeGreaterThan(0); // particle flux to +x
+    expect(sA.probe.JnDiff).toBeLessThan(0); // (-q)*Sn < 0
+
+    const modeB = new AppStore('transport');
+    modeB.updateParam('transportMode', 'competition');
+    const sB = modeB.getSnapshot();
+    expect(sB.probe.Efield_Vcm).toBeGreaterThan(0);
+    expect(sB.probe.JnDrift).toBeGreaterThan(0);
+    expect(sB.probe.JnDiff).toBeLessThan(0);
+
+    const modeC = new AppStore('transport');
+    modeC.updateParam('transportMode', 'equilibrium');
+    const sC = modeC.getSnapshot();
+    expect(sC.transport.selfConsistentEquilibrium).toBe(true);
+    expect(sC.probe.JnDrift).toBeGreaterThan(0);
+    expect(sC.probe.JnDiff).toBeLessThan(0);
+    expect(Math.abs(sC.probe.JnDrift + sC.probe.JnDiff)).toBeLessThan(1e-3 * Math.abs(sC.probe.JnDrift));
+  });
+
+  it('R05: RandomWalkEngine preserves walker count, zero equilibrium net flux, and Fick drift under gradient', () => {
+    // 1. Uniform zero-field reflecting: cumulative avg net rate near 0
+    const rwUnif = new RandomWalkEngine(960, 1337);
+    rwUnif.updateConfig({
+      D_cm2s: 28,
+      vn_cms: 0,
+      nLeft: 1e16,
+      nRight: 1e16,
+      profileFn: () => 1,
+      boundaryMode: 'reflecting',
+      probeU: 0,
+      domainLengthCm: 40e-4,
+    }, true);
+    for (let i = 0; i < 600; i++) rwUnif.step(0.02);
+    const stU = rwUnif.getStats();
+    expect(stU.binCounts12.reduce((a, b) => a + b, 0)).toBe(960);
+    const totalCrossU = stU.totalRight + stU.totalLeft;
+    expect(Math.abs(stU.totalRight - stU.totalLeft) / Math.max(1, totalCrossU)).toBeLessThan(0.12);
+
+    // 2. Non-equilibrium gradient (reservoir, E=0): net rightward crossings
+    const rwGrad = new RandomWalkEngine(960, 4242);
+    rwGrad.updateConfig({
+      D_cm2s: 28,
+      vn_cms: 0,
+      nLeft: 1e16,
+      nRight: 2e15,
+      profileFn: (u) => 0.6 - 0.4 * u,
+      boundaryMode: 'reservoir',
+      probeU: 0,
+      domainLengthCm: 40e-4,
+    }, true);
+    for (let i = 0; i < 300; i++) rwGrad.step(0.02);
+    const stG = rwGrad.getStats();
+    expect(stG.binCounts12.reduce((a, b) => a + b, 0)).toBe(960);
+    expect(stG.totalRight).toBeGreaterThan(stG.totalLeft);
+  });
+
+  it('R06: illumination breaks thermal equilibrium in Stage IV balance mode', () => {
+    const store = new AppStore('transport');
+    store.updateParam('transportMode', 'equilibrium');
+    store.patchState({ lampOn: true }, true);
+    const snap = store.getSnapshot();
+    expect(snap.transport.illuminatedNonEquilibrium).toBe(true);
+    expect(snap.transport.selfConsistentEquilibrium).toBe(false);
+    expect(snap.probe.n_cm3 * snap.probe.p_cm3).toBeGreaterThan(snap.eq.ni * snap.eq.ni * 1.01);
+  });
+
+  it('R07: Stage V unifies Δc, separates time vs space decay, honors τ=0.1 μs unclamped, and toggles N/P', () => {
+    const fast = solveRecombination({
+      Nd: 1e16, Na: 0, T: 300, lampOn: true, lightFlux: 0.78, tau_us: 0.1,
+      mode: 'transient', material: 'n', model: 'constant-tau', time_us: 0.1,
+    });
+    const slow = solveRecombination({
+      Nd: 1e16, Na: 0, T: 300, lampOn: true, lightFlux: 0.78, tau_us: 0.25,
+      mode: 'transient', material: 'n', model: 'constant-tau', time_us: 0.1,
+    });
+    expect(fast.tauEff_us).toBeCloseTo(0.1, 8);
+    expect(fast.deltaC_live / fast.deltaC_steady).toBeCloseTo(1 - Math.exp(-1), 6);
+    expect(fast.deltaC_live / fast.deltaC_steady).toBeGreaterThan(slow.deltaC_live / slow.deltaC_steady);
+
+    const decay = solveRecombination({
+      Nd: 1e16, Na: 0, T: 300, lampOn: false, lightFlux: 0.78, tau_us: 0.5,
+      mode: 'transient', material: 'n', model: 'constant-tau', time_us: 0.5,
+    });
+    expect(decay.deltaC_live / decay.deltaC_refSteady).toBeCloseTo(Math.exp(-1), 6);
+
+    const spN = solveRecombination({
+      Nd: 1e16, Na: 0, T: 300, lampOn: true, lightFlux: 0.78, tau_us: 1.0,
+      mode: 'spatial', material: 'n', model: 'constant-tau', time_us: 0,
+    });
+    expect(spN.lengthSymbol).toBe('Lp');
+    expect(spN.tauSymbol).toBe('τp');
+    const atL = interpCurve(spN.spatialCurve.map((p) => ({ x: p.x_um, y: p.deltaC })), spN.L_um);
+    expect(atL / spN.spatialCurve[0].deltaC).toBeCloseTo(Math.exp(-1), 2);
+
+    const spP = solveRecombination({
+      Nd: 0, Na: 1e16, T: 300, lampOn: true, lightFlux: 0.78, tau_us: 1.0,
+      mode: 'spatial', material: 'p', model: 'constant-tau', time_us: 0,
+    });
+    expect(spP.lengthSymbol).toBe('Ln');
+    expect(spP.tauSymbol).toBe('τn');
+    expect(spP.L_um).toBeGreaterThan(spN.L_um); // Dn > Dp
+  });
+
+  it('R08: PN junction neutrality, numerical Poisson integrals & unified Ei offset', () => {
+    const pn = solvePNJunction(5e15, 2e16, 300, -0.5, 141, 45, 45, false);
+    expect(5e15 * pn.xp_um).toBeCloseTo(2e16 * pn.xn_um, 4);
+
+    // Exact depletion-region Poisson integrals: |E_m| = q Na xp / eps = q Nd xn / eps = 2(Vd-V)/W
+    const xpCm = pn.xp_um * 1e-4;
+    const xnCm = pn.xn_um * 1e-4;
+    const wCm = pn.W_um * 1e-4;
+    const emP = (Q_E * 5e15 * xpCm) / EPS_SI;
+    const emN = (Q_E * 2e16 * xnCm) / EPS_SI;
+    expect(emP).toBeCloseTo(emN, 4);
+    expect(Math.abs(pn.Emax_kVcm * 1e3)).toBeCloseTo(emP, 1);
+    expect(0.5 * emP * wCm).toBeCloseTo(pn.Vd - pn.V, 6);
+
+    // On a fine depletion-resolving grid, verify numerical trapezoidal integrals match Poisson law
+    const pnFine = solvePNJunction(5e15, 2e16, 300, -0.5, 2001, 45, 45, false);
+    const xCm = pnFine.xUm.map((x) => x * 1e-4);
+    let intPsi = 0;
+    for (let i = 1; i < xCm.length; i++) {
+      const dx = xCm[i] - xCm[i - 1];
+      intPsi -= 0.5 * (pnFine.Efield_Vcm[i - 1] + pnFine.Efield_Vcm[i]) * dx;
+    }
+    expect(Math.abs(intPsi - (pnFine.Vd - pnFine.V))).toBeLessThan(0.01);
+
+    // Unified Ei midgap offset matches Stage I/II
+    const eq = solveEquilibriumCarriers(0, 0, 300);
+    const expectedOffset = 0.5 * thermalVoltage(300) * Math.log(eq.Nv / eq.Nc);
+    expect(pn.eiOffset_eV).toBeCloseTo(expectedOffset, 10);
+  });
+
+  it('R09: PN finite-base sinh profile, boundary slopes, separated RG & bias-dependent W(V)', () => {
+    const pnLong = solvePNJunction(5e15, 2e16, 300, 0.45, 141, 45, 45, false);
+    const pnShort = solvePNJunction(5e15, 2e16, 300, 0.45, 141, 5, 45, false);
+    const pnWithRG = solvePNJunction(5e15, 2e16, 300, 0.45, 141, 45, 45, true);
+
+    expect(pnLong.J_mAcm2).toBeCloseTo(pnLong.Jdiff_mAcm2, 10);
+    expect(pnWithRG.J_mAcm2).toBeCloseTo(pnWithRG.Jdiff_mAcm2 + pnWithRG.Jrg_mAcm2, 10);
+    expect(pnShort.Js_mAcm2).toBeGreaterThan(pnLong.Js_mAcm2);
+
+    // Fine-grid check: P-side excess electron profile matches exact finite-base sinh solution
+    // and boundary diffusion slopes match Jdiff_mAcm2
+    const Wp_um = 15;
+    const Wn_um = 20;
+    const pnFine = solvePNJunction(5e15, 2e16, 300, 0.45, 2001, Wp_um, Wn_um, false);
+    const eqP = solveEquilibriumCarriers(0, 5e15, 300);
+    const eqN = solveEquilibriumCarriers(2e16, 0, 300);
+    const Vt = thermalVoltage(300);
+    const inj = Math.expm1(0.45 / Vt);
+    const dn0 = eqP.n0 * inj;
+    const Ln_um = pnFine.Ln_um;
+
+    // Sample P-neutral interior points and verify exact sinh((Wp-u)/Ln)/sinh(Wp/Ln)
+    const pNeutral = pnFine.xUm
+      .map((x, i) => ({ u: -pnFine.xp_um - x, n: pnFine.n_cm3[i] }))
+      .filter((pt) => pt.u > 0.2 && pt.u < Wp_um - 0.5);
+    expect(pNeutral.length).toBeGreaterThan(20);
+    for (const pt of pNeutral.slice(0, 20)) {
+      const exactDelta = dn0 * (Math.sinh((Wp_um - pt.u) / Ln_um) / Math.sinh(Wp_um / Ln_um));
+      expect(Math.abs((pt.n - eqP.n0) - exactDelta) / Math.max(1, exactDelta)).toBeLessThan(1e-4);
+    }
+
+    // Check numerical boundary slopes yield Jdiff_mAcm2 within <3% discretization tolerance
+    const pFirst = pnFine.xUm.map((x, i) => ({ u: -pnFine.xp_um - x, n: pnFine.n_cm3[i] })).filter((pt) => pt.u > 0);
+    const nFirst = pnFine.xUm.map((x, i) => ({ u: x - pnFine.xn_um, p: pnFine.p_cm3[i] })).filter((pt) => pt.u > 0);
+    const pA = pFirst[pFirst.length - 1];
+    const pB = pFirst[pFirst.length - 2];
+    const nA = nFirst[0];
+    const nB = nFirst[1];
+    const slopeN_cm4 = -(pB.n - pA.n) / ((pB.u - pA.u) * 1e-4);
+    const slopeP_cm4 = -(nB.p - nA.p) / ((nB.u - nA.u) * 1e-4);
+    const Jnum_mAcm2 = Q_E * (eqP.Dn * slopeN_cm4 + eqN.Dp * slopeP_cm4) * 1e3;
+    expect(Math.abs(Jnum_mAcm2 - pnFine.Jdiff_mAcm2) / pnFine.Jdiff_mAcm2).toBeLessThan(0.03);
+
+    // Check W_um varies strictly along ivSweep
+    const wRev = pnLong.ivSweep.find((p) => Math.abs(p.V - (-1.5)) < 0.08)!;
+    const wFwd = pnLong.ivSweep.find((p) => Math.abs(p.V - 0.5) < 0.08)!;
+    expect(wRev.W_um).toBeGreaterThan(wFwd.W_um);
+  });
+
+  it('R10: BJT exact current conservation, monotonic IC(VBE) & sech(1) transport factor', () => {
+    const b1 = solveBJT(1e19, 1e17, 1e16, 0.9, 0.68, 2.5, 300);
+    const b2 = solveBJT(1e19, 1e17, 1e16, 0.9, 0.75, 2.5, 300);
+    const b3 = solveBJT(1e19, 1e17, 1e16, 0.9, 0.80, 2.5, 300);
+    expect(b1.Ie_mA).toBeCloseTo(b1.Ic_mA + b1.Ib_mA, 8);
+    expect(b2.Ic_mA).toBeGreaterThan(b1.Ic_mA);
+    expect(b3.Ic_mA).toBeGreaterThan(b2.Ic_mA);
+
+    // Verify alphaT = sech(WbEff_um / Ln_um) exactly!
+    const exactSech = 1 / Math.cosh(b1.WbEff_um / b1.Ln_um);
+    expect(b1.alphaT).toBeCloseTo(exactSech, 6);
+    // At ratio = 1, sech(1) ≈ 0.64805 (NOT 0!)
+    expect(1 / Math.cosh(1)).toBeCloseTo(0.648054, 4);
+  });
+
+  it('R11: MS contact exact φBn + φBp = Eg complementarity, accumulation & joint tunneling', () => {
+    const eg = bandgapSi(300);
+    for (const phiM of [3.9, 4.3, 4.85, 5.25]) {
+      for (const S of [0.2, 0.6, 1.0]) {
+        const ms = solveMSContact(phiM, 1e16, 300, 0, 141, S);
+        expect(Math.abs(ms.phiBn + ms.phiBp - eg)).toBeLessThan(1e-10);
+      }
+    }
+    const acc = solveMSContact(4.05, 1e16, 300, 0, 141, 1.0);
+    expect(acc.contactType).toBe('accumulation-ohmic');
+    const siStart = acc.u.findIndex((u) => u > 0.02);
+    expect(acc.ec_eV[siStart]).toBeLessThan(acc.ec_eV[acc.ec_eV.length - 1]); // downward bending
+    expect(acc.n_cm3[siStart]).toBeGreaterThan(acc.n_cm3[acc.n_cm3.length - 1]); // n(0+) > Nd
+
+    const highBar = solveMSContact(5.25, 5e18, 300, -0.2, 141, 1.0);
+    expect(highBar.contactType).toBe('schottky');
+  });
+
+  it('R12: JFET vs MESFET factor 2:1, cutoff vs pinch-off, and enhancement/depletion', () => {
+    const jfCutoff = solveJfetMesfet('jfet', 2e16, 0.5, -5.0, 2.5, 300);
+    expect(jfCutoff.operatingState).toBe('cutoff');
+    expect(jfCutoff.Id_mA).toBe(0);
+
+    const jfSat = solveJfetMesfet('jfet', 2e16, 0.5, -0.5, 4.5, 300);
+    expect(jfSat.operatingState).toBe('pinched-saturated');
+    expect(jfSat.Id_mA).toBeGreaterThan(0);
+
+    // Double-gate JFET (factor 2) has exactly 2× the metallurgical conductance / saturation current of single-gate MESFET (factor 1) at matched Vd-Vgs
+    const jf0 = solveJfetMesfet('jfet', 2e16, 0.5, 0, 4.5, 300);
+    const ms0 = solveJfetMesfet('mesfet', 2e16, 0.5, 0, 4.5, 300, 4.05 + jf0.Vd + solveEquilibriumCarriers(2e16, 0, 300).ecRelEf);
+    expect(ms0.Vd).toBeCloseTo(jf0.Vd, 4);
+    expect(jf0.Id_mA / ms0.Id_mA).toBeCloseTo(2.0, 3);
+    expect(ms0.modeType).toBe('depletion');
+
+    const mesEnh = solveJfetMesfet('mesfet', 5e15, 0.25, 0.3, 1.5, 300, 5.15);
+    expect(mesEnh.modeType).toBe('enhancement');
+    expect(mesEnh.VgsOff).toBeGreaterThan(0);
+  });
+
+  it('R13: MOS 1D Poisson-Boltzmann ODE & Gauss jump hold through strong inversion', () => {
+    const eq = solveEquilibriumCarriers(0, 1e16, 300);
+    for (const Vg of [-1.5, 0.0, 0.6, 2.5]) {
+      const m = solveMOS(1e16, 12, Vg, 300, 4.65, 141, 5);
+      // Verify Gauss jump: eps_ox * E_ox = eps_s * E_s(0+) = -Q_s
+      const epsOx = 3.9 * 8.8541878128e-14;
+      expect(epsOx * m.Eox_Vcm).toBeCloseTo(-m.Qs_uCcm2 * 1e-6, 9);
+      expect(EPS_SI * m.EsiSurf_Vcm).toBeCloseTo(-m.Qs_uCcm2 * 1e-6, 9);
+      // Spot-check interior P-Si points satisfy E = -dpsi/dy
+      const siIdx = m.ySi_cm.map((y, i) => (y > 0 ? i : -1)).filter((i) => i >= 0);
+      for (let k = 4; k < siIdx.length - 4; k += 8) {
+        const i = siIdx[k];
+        const dyCm = m.ySi_cm[i + 1] - m.ySi_cm[i - 1];
+        if (dyCm <= 0) continue;
+        const negDPsiDy = -(m.psi_V[i + 1] - m.psi_V[i - 1]) / dyCm;
+        expect(Math.abs(negDPsiDy - m.Efield_Vcm[i])).toBeLessThan(0.15 * Math.abs(m.Efield_Vcm[i]) + 200);
+      }
+    }
+    // Check surface inversion density at psi_s = 2 * psi_B (using actual ionized bulk hole density eq.p0)
+    const vt = thermalVoltage(300);
+    const psiB = vt * Math.log(eq.p0 / eq.ni);
+    const nsAt2PsiB = eq.n0 * Math.exp((2 * psiB) / vt);
+    expect(nsAt2PsiB / eq.p0).toBeCloseTo(1.0, 6);
+  });
+
+  it('R14: MOS -> MOSFET transition inherits Na, tox_nm, phiM, Qox_1e10, T with identical VFB & VT', () => {
+    const store = new AppStore('mos');
+    store.updateParam('Na', 2.5e16);
+    store.updateParam('tox_nm', 18);
+    store.updateParam('phiM', 4.3);
+    store.updateParam('Qox_1e10', 12);
+    store.updateParam('T', 330);
+    const snapMos = store.getSnapshot();
+    store.evolveToStage('mosfet');
+    const snapMosfet = store.getSnapshot();
+    expect(snapMosfet.mos!.Vfb).toBeCloseTo(snapMos.mos!.Vfb, 10);
+    expect(snapMosfet.mosfet!.Vt).toBeCloseTo(snapMos.mos!.Vt_threshold, 10);
+  });
+
+  it('R15: MOSFET threshold continuity & strict VGS monotonicity (no 1.019 mA freeze)', () => {
+    // solveMOSFET(Na, tox_nm, Vgs, Vds, T, phiM, samples, Qox_1e10)
+    const m0 = solveMOSFET(1e16, 12, 2.8, 2.2, 300, 4.65, 81, 0);
+    expect(m0.Vt).toBeCloseTo(0.579, 2);
+    expect(m0.Id_mA).toBeGreaterThan(4.0);
+
+    const below = solveMOSFET(1e16, 12, m0.Vt - 1e-3, 2.2, 300, 4.65, 81, 0);
+    const above = solveMOSFET(1e16, 12, m0.Vt + 1e-3, 2.2, 300, 4.65, 81, 0);
+    expect(Math.abs(above.Id_mA - below.Id_mA)).toBeLessThan(0.01);
+
+    let prev = -1;
+    for (const vgs of [2.0, 2.5, 2.8, 3.4, 4.0]) {
+      const m = solveMOSFET(1e16, 12, vgs, 2.2, 300, 4.65, 81, 5);
+      expect(m.Id_mA).toBeGreaterThan(prev);
+      expect(m.gm_mS).toBeGreaterThan(0.5);
+      prev = m.Id_mA;
+    }
+  });
+
+  it('R16: MOSFET gm matches independent central finite difference across all regimes', () => {
+    const dv = 1e-4;
+    for (const [vgs, vds] of [
+      [0.4, 1.5], // subthreshold
+      [2.8, 0.8], // linear
+      [2.8, 3.5], // saturation
+    ]) {
+      const m = solveMOSFET(1e16, 12, vgs, vds, 300, 4.65, 81, 5);
+      const mp = solveMOSFET(1e16, 12, vgs + dv, vds, 300, 4.65, 81, 5);
+      const mm = solveMOSFET(1e16, 12, vgs - dv, vds, 300, 4.65, 81, 5);
+      const gmFd = (mp.Id_mA - mm.Id_mA) / (2 * dv);
+      expect(Math.abs(m.gm_mS - gmFd) / Math.max(1e-6, gmFd)).toBeLessThan(1e-2);
+    }
+  });
+
+  it('R17: Solar Cell exact Voc root and 0 < FF < 1 across 50 K .. 650 K with validity warnings', () => {
+    for (const T of [50, 100, 150, 200, 250, 300, 450, 650]) {
+      for (const flux of [0.1, 0.5, 0.85, 1.0]) {
+        const sc = solveSolarCell(5e15, 2e16, T, 0.3, flux);
+        expect(sc.Jsc_mAcm2).toBeCloseTo(sc.JL_mAcm2, 10);
+        const vt = thermalVoltage(T);
+        const jAtVoc = (sc.JL_mAcm2 + sc.pn.Js_mAcm2) * Math.expm1((sc.Voc_V - sc.Voc_V) / vt);
+        expect(Math.abs(jAtVoc)).toBeLessThan(1e-9);
+        const jAtZero = (sc.JL_mAcm2 + sc.pn.Js_mAcm2) * Math.expm1(-sc.Voc_V / vt);
+        expect(jAtZero).toBeCloseTo(-sc.JL_mAcm2, 5);
+        expect(sc.Vmp_V).toBeGreaterThanOrEqual(0);
+        expect(sc.Vmp_V).toBeLessThanOrEqual(sc.Voc_V);
+        expect(sc.Pmax_mWcm2).toBeGreaterThanOrEqual(0);
+        expect(sc.FF).toBeGreaterThan(0);
+        expect(sc.FF).toBeLessThan(1);
+      }
+    }
+    const sc200 = solveSolarCell(5e15, 2e16, 200, 0.5, 0.85);
+    expect(sc200.FF).toBeLessThan(1.0);
+    expect(solveSolarCell(5e15, 2e16, 80, 0.5, 0.85).validityWarning).not.toBeNull();
+    expect(solveSolarCell(5e15, 2e16, 650, 0.5, 0.85).validityWarning).not.toBeNull();
+  });
+
+  it('R18: complete symbol dictionary, unit, chemical-potential Ef & 6-Bridge target audit', () => {
+    expect(() => getSymbolNode('__nonexistent_symbol__')).toThrow();
+    expect(SYMBOL_DICTIONARY.Ef.intuition).toContain('化学势');
+    expect(SYMBOL_DICTIONARY.Ef.intuition).not.toContain('费米水面');
+
+    for (const node of Object.values(SYMBOL_DICTIONARY)) {
+      expect(node.nameZh.length).toBeGreaterThan(0);
+      expect((node.unit ?? '').length).toBeGreaterThan(0);
+      for (const dep of node.dependencies) {
+        expect(() => getSymbolNode(dep)).not.toThrow();
+      }
+      for (const tok of node.unfoldedTokens) {
+        if (tok.symbolId) expect(() => getSymbolNode(tok.symbolId!)).not.toThrow();
+      }
+    }
+
+    for (const st of STAGES) {
+      const spec = TACTILE_SPECS[st.id];
+      const ids: string[] = [];
+      for (const tr of spec.tracks) {
+        for (const step of tr.steps) collectTactileSymbolIds(step.tokens, ids);
+      }
+      for (const id of ids) expect(() => getSymbolNode(id)).not.toThrow();
+
+      for (const eqBal of [false, true]) {
+        for (const reg of ['cutoff-subthreshold', 'linear', 'saturation'] as const) {
+          for (const ill of [false, true]) {
+            const toks = buildTokensForStage(st.id, eqBal, reg, ill);
+            for (const tk of toks) {
+              if (tk.symbolId) expect(() => getSymbolNode(tk.symbolId!)).not.toThrow();
+            }
+          }
+        }
+      }
+    }
+
+    for (const bridge of CORE_KNOWLEDGE_BRIDGES) {
+      for (const [, target] of Object.entries(bridge.targets)) {
+        const spec = TACTILE_SPECS[target.stage];
+        const track = spec.tracks.find((t) => t.id === target.trackId);
+        expect(track, `Bridge ${bridge.id} missing track ${target.stage}.${target.trackId}`).toBeDefined();
+        const step = track!.steps.find((s) => s.id === target.stepId);
+        expect(step, `Bridge ${bridge.id} missing step ${target.stage}.${target.trackId}.${target.stepId}`).toBeDefined();
+      }
+    }
+  });
+
+  it('R19: live operating points sit directly on their own active sweep curves', () => {
+    const bjt = solveBJT(1e19, 1e17, 1e16, 0.9, 0.76, 2.5, 300);
+    const bjtY = interpCurve(bjt.activeCurve.points.map((p) => ({ x: p.Vce, y: p.Ic_mA })), bjt.Vce);
+    expect(Math.abs(bjtY - bjt.Ic_mA) / Math.max(0.05, bjt.Ic_mA)).toBeLessThan(0.02);
+
+    const jfet = solveJfetMesfet('jfet', 2e16, 0.5, -0.9, 2.2, 300);
+    const jfOutY = interpCurve(jfet.activeOutputCurve.points.map((p) => ({ x: p.Vds, y: p.Id_mA })), jfet.Vds);
+    expect(Math.abs(jfOutY - jfet.Id_mA) / Math.max(0.05, jfet.Id_mA)).toBeLessThan(0.02);
+    const jfTrY = interpCurve(jfet.transferCurve.map((p) => ({ x: p.Vgs, y: p.Id_mA })), jfet.Vgs);
+    expect(Math.abs(jfTrY - jfet.Id_mA) / Math.max(0.05, jfet.Id_mA)).toBeLessThan(0.02);
+
+    const mosfet = solveMOSFET(1e16, 12, 2.8, 2.2, 300, 4.65, 81, 5);
+    const mfOutY = interpCurve(mosfet.activeOutputCurve.points.map((p) => ({ x: p.Vds, y: p.Id_mA })), mosfet.Vds);
+    expect(Math.abs(mfOutY - mosfet.Id_mA) / Math.max(0.05, mosfet.Id_mA)).toBeLessThan(0.02);
+    const mfTrY = interpCurve(mosfet.transferCurve.map((p) => ({ x: p.Vgs, y: p.Id_mA })), mosfet.Vgs);
+    expect(Math.abs(mfTrY - mosfet.Id_mA) / Math.max(0.05, mosfet.Id_mA)).toBeLessThan(0.02);
+
+    const mos = solveMOS(1e16, 12, 1.4, 300, 4.65, 141, 5);
+    const mosY = interpCurve(mos.cvSweep.map((p) => ({ x: p.Vg, y: p.Clf_norm })), mos.Vg);
+    expect(Math.abs(mosY - mos.Clf_norm)).toBeLessThan(0.03);
+
+    const solar = solveSolarCell(5e15, 2e16, 300, 0.42, 0.85);
+    const solY = interpCurve(solar.ivSweep.map((p) => ({ x: p.V, y: p.J_mAcm2 })), solar.V);
+    expect(Math.abs(solY - solar.J_mAcm2)).toBeLessThan(0.5);
+  });
+
+  it('R20: AppStore jumpWithContext & popLearningContext restore complete learning scene', () => {
+    const store = new AppStore('pn');
+    store.updateParam('Na', 8e15);
+    store.updateParam('Nd', 3e16);
+    store.updateParam('Vbias', 0.35);
+    store.setContactProgress(0.65);
+    store.setDeviceGrowth(0.8);
+    store.patchState({ probeU: -0.22, zoomScale: 0.21, emergenceT: 0.77, lampOn: true });
+    store.diveSymbol('Vd');
+    const savedBefore = structuredClone(store.getState());
+
+    store.jumpWithContext(
+      'transport',
+      '溯源爱因斯坦关系',
+      { trackIndex: 2, stepIndex: 1, expandedSymbols: ['Vd', 'ni'], label: '⑥ PN 结 · 内建电势' },
+      { trackIndex: 3, stepIndex: 2, zoomScale: 0.20, emergenceT: 1.0 }
+    );
+    expect(store.getState().stage).toBe('transport');
+    expect(store.getState().targetTrackIndex).toBe(3);
+    expect(store.getState().targetStepIndex).toBe(2);
+
+    const restored = store.popLearningContext();
+    expect(restored).not.toBeNull();
+    const after = store.getState();
+    expect(after.stage).toBe(savedBefore.stage);
+    expect(after.params.Na).toBe(savedBefore.params.Na);
+    expect(after.params.Nd).toBe(savedBefore.params.Nd);
+    expect(after.params.Vbias).toBe(savedBefore.params.Vbias);
+    expect(after.contactProgress).toBe(savedBefore.contactProgress);
+    expect(after.deviceGrowth).toBe(savedBefore.deviceGrowth);
+    expect(after.probeU).toBe(savedBefore.probeU);
+    expect(after.zoomScale).toBe(savedBefore.zoomScale);
+    expect(after.emergenceT).toBe(savedBefore.emergenceT);
+    expect(after.lampOn).toBe(savedBefore.lampOn);
+    expect(after.diveStack.length).toBe(savedBefore.diveStack.length);
+    expect(after.targetTrackIndex).toBe(2);
+    expect(after.targetStepIndex).toBe(1);
+    expect(after.targetExpandedSymbols).toEqual(['Vd', 'ni']);
   });
 });

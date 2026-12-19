@@ -19,6 +19,8 @@ export class FloatingTraceGhost {
   private dopingView: 'conc' | 'ion' = 'conc';
   private dopingCurves = { n0: true, p0: true, ni: true };
   private dopingToolbarEl: HTMLElement | null = null;
+  private fetChartMode: 'output' | 'transfer' = 'output';
+  private fetToolbarEl: HTMLElement | null = null;
   private lastSnap: PhysicsSnapshot | null = null;
 
   constructor(
@@ -56,6 +58,67 @@ export class FloatingTraceGhost {
     const v =
       this.activeParamKey === 'Eext' && (this.lastSnap?.drift.Efield_Vcm ?? 0) < 0 ? -rawV : rawV;
     this.onBiasChange(this.activeParamKey, Number(v.toFixed(2)) as never);
+  }
+
+  private ensureFetToolbar(): HTMLElement {
+    if (this.fetToolbarEl) return this.fetToolbarEl;
+    const wrap = this.canvas.parentElement;
+    const bar = document.createElement('div');
+    bar.className = 'doping-ghost-toolbar hidden';
+    const mkBtn = (mode: 'output' | 'transfer', label: string) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'dg-btn';
+      b.dataset.fetMode = mode;
+      b.textContent = label;
+      b.addEventListener('pointerdown', (e) => e.stopPropagation());
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.fetChartMode = mode;
+        if (this.lastSnap) this.render(this.lastSnap, true);
+      });
+      return b;
+    };
+    bar.append(mkBtn('output', '输出 Iᴅ–Vᴅꜱ'), mkBtn('transfer', '转移 Iᴅ–Vɢꜱ'));
+    wrap?.insertBefore(bar, this.canvas);
+    this.fetToolbarEl = bar;
+    return bar;
+  }
+
+  private renderAxisTicks(
+    ctx: CanvasRenderingContext2D,
+    x0: number,
+    x1: number,
+    y0: number,
+    y1: number,
+    xUnit: string,
+    yUnit: string,
+    padL: number,
+    padT: number,
+    w: number,
+    h: number,
+    padR: number,
+    padB: number,
+    mutedCss: string
+  ): void {
+    const fmtTick = (v: number) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : Math.abs(v) >= 10 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(1) : v.toFixed(2));
+    ctx.save();
+    ctx.font = '7.6px system-ui, sans-serif';
+    ctx.fillStyle = mutedCss;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText(fmtTick(x0), padL, h - padB + 2);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${fmtTick(x1)}${xUnit}`, w - padR, h - padB + 2);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'right';
+    ctx.fillText(fmtTick(y1), padL - 2, padT + 4);
+    ctx.fillText(`${fmtTick(y0)}`, padL - 2, h - padB - 2);
+    if (yUnit) {
+      ctx.textAlign = 'left';
+      ctx.fillText(yUnit, 2, padT + (h - padT - padB) * 0.5);
+    }
+    ctx.restore();
   }
 
   private ensureDopingToolbar(): HTMLElement {
@@ -375,6 +438,18 @@ export class FloatingTraceGhost {
       return false;
     }
 
+    const isFetStage = snap.stage === 'jfet' || snap.stage === 'mesfet' || snap.stage === 'mosfet';
+    if (this.fetToolbarEl) {
+      this.fetToolbarEl.classList.toggle('hidden', !visible || !isFetStage);
+    } else if (isFetStage && visible) {
+      this.ensureFetToolbar().classList.remove('hidden');
+    }
+    if (this.fetToolbarEl && isFetStage) {
+      this.fetToolbarEl.querySelectorAll<HTMLButtonElement>('button[data-fet-mode]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.fetMode === this.fetChartMode);
+      });
+    }
+
     if (snap.stage === 'doping') {
       return this.renderDopingGhost(snap, visible);
     }
@@ -471,18 +546,19 @@ export class FloatingTraceGhost {
         cursorX += ctx.measureText(sub).width + 0.8;
         lastIdx = tokenRe.lastIndex;
       }
+      ctx.font = baseFont;
       if (lastIdx < title.length) {
         ctx.font = baseFont;
         ctx.fillText(title.slice(lastIdx), cursorX, 11);
       }
+      this.renderAxisTicks(ctx, x0, x1, y0, y1, '', '', padL, padT, w, h, padR, padB, theme.mutedCss);
     };
 
     if (snap.stage === 'drift') {
       this.activeParamKey = 'Eext';
       this.activeXRange = [0, 25000];
       const pts = snap.drift.vdSweep.map((p) => ({ x: p.E_kVcm * 1e3, y: p.vd_1e6cms }));
-      drawCurve(pts, Math.abs(snap.drift.Efield_Vcm), snap.drift.vd_cms / 1e6, roles.field, '漂移速度饱和 |v_n|-|ℰ|');
-      // Dashed v_sat ceiling
+      drawCurve(pts, Math.abs(snap.drift.Efield_Vcm), snap.drift.vd_cms / 1e6, roles.field, '漂移速度饱和 |v_n|-|ℰ| (10⁶cm/s vs V/cm)');
       const maxY = Math.max(snap.drift.vsat_cms / 1e6, ...pts.map((p) => p.y));
       const ySat = padT + ph - ((snap.drift.vsat_cms / 1e6) / Math.max(1, maxY)) * ph;
       ctx.save();
@@ -495,33 +571,65 @@ export class FloatingTraceGhost {
       ctx.stroke();
       ctx.restore();
     } else if (snap.stage === 'recombination') {
-      this.activeParamKey = 'tauN_us';
-      this.activeXRange = [0.2, 5.0];
-      const tau = Math.max(0.1, snap.transport.tauN_us);
-      const pts: { x: number; y: number }[] = [];
-      for (let i = 0; i <= 40; i++) {
-        const tNorm = (i / 40) * 4.0;
-        const val = snap.photo.lampOn ? 1 - Math.exp(-tNorm / Math.max(0.25, tau)) : Math.exp(-tNorm / Math.max(0.25, tau));
-        pts.push({ x: tNorm, y: val });
+      // Unified Stage V transient / spatial curve with NO 0.25 us clamp!
+      if (snap.recomb.mode === 'spatial') {
+        this.activeParamKey = null;
+        this.activeXRange = [0, snap.recomb.xMax_um];
+        const pts = snap.recomb.spatialCurve.map((p) => ({ x: p.x_um, y: p.deltaC / 1e14 }));
+        const probeXUm = ((snap.probe.u + 1) * 0.5) * snap.recomb.xMax_um;
+        const probeDC = (snap.recomb.deltaC_live * Math.exp(-probeXUm / Math.max(1e-3, snap.recomb.L_um))) / 1e14;
+        drawCurve(
+          pts,
+          probeXUm,
+          probeDC,
+          roles.donor,
+          `稳态扩散 Δ${snap.recomb.minoritySymbol}(x) (${snap.recomb.lengthSymbol}=${snap.recomb.L_um.toFixed(0)}μm)`
+        );
+      } else {
+        this.activeParamKey = 'recombTime_us';
+        this.activeXRange = [0, snap.recomb.timeMax_us];
+        const pts = snap.recomb.transientCurve.map((p) => ({ x: p.t_us, y: p.deltaC / 1e14 }));
+        drawCurve(
+          pts,
+          snap.recomb.time_us,
+          snap.recomb.deltaC_live / 1e14,
+          roles.donor,
+          `${snap.recomb.lampOn ? '开灯增长' : '关灯衰减'} Δ${snap.recomb.minoritySymbol}(t) (τ=${snap.recomb.tauEff_us.toFixed(2)}μs)`
+        );
       }
-      drawCurve(pts, Math.min(4, tau), snap.photo.lampOn ? 1 - Math.exp(-1) : Math.exp(-1), roles.donor, snap.photo.lampOn ? '开灯增长 Δn(t)' : '关灯衰减 e^{-t/τ}');
     } else if (snap.stage === 'solar' && snap.solar) {
       this.activeParamKey = 'Vbias';
       const pts = snap.solar.ivSweep.map((p) => ({ x: p.V, y: p.J_mAcm2 }));
-      this.activeXRange = [pts[0].x, pts[pts.length - 1].x];
+      const x0 = pts[0].x;
+      const x1 = pts[pts.length - 1].x;
+      this.activeXRange = [x0, x1];
+      const ys = [...pts.map((p) => p.y), snap.solar.J_mAcm2, 0, -snap.solar.Jsc_mAcm2];
+      const y0 = Math.min(...ys);
+      const y1 = Math.max(...ys);
+      const tx = (x: number) => padL + ((x - x0) / Math.max(1e-6, x1 - x0)) * pw;
+      const ty = (y: number) => padT + ph - ((y - y0) / Math.max(1e-6, y1 - y0)) * ph;
+
+      // Shaded Maximum Power Rectangle (0 -> Vmp, 0 -> Jmp)
+      if (snap.solar.Pmax_mWcm2 > 0) {
+        const rx0 = tx(0);
+        const rx1 = tx(snap.solar.Vmp_V);
+        const ry0 = ty(0);
+        const ry1 = ty(snap.solar.Jmp_mAcm2);
+        ctx.fillStyle = theme.lampOn ? 'rgba(158, 110, 36, 0.16)' : 'rgba(200, 155, 84, 0.16)';
+        ctx.fillRect(Math.min(rx0, rx1), Math.min(ry0, ry1), Math.abs(rx1 - rx0), Math.abs(ry1 - ry0));
+      }
+
       drawCurve(
         pts,
         snap.solar.V,
         snap.solar.J_mAcm2,
         roles.electron,
-        `光伏 J-V (V_oc=${snap.solar.Voc_V.toFixed(2)}V)`
+        `J-V (FF=${(snap.solar.FF * 100).toFixed(1)}% · V_oc=${snap.solar.Voc_V.toFixed(2)}V)`
       );
-      // Draw horizontal J = 0 line for clear 4th-quadrant reading
-      const ys = [...pts.map((p) => p.y), snap.solar.J_mAcm2];
-      const y0 = Math.min(...ys);
-      const y1 = Math.max(...ys);
+
+      // J = 0 axis + V_oc, J_sc, MPP markers
       if (y0 < 0 && y1 > 0) {
-        const ty0 = padT + ph - ((0 - y0) / Math.max(1e-5, y1 - y0)) * ph;
+        const ty0 = ty(0);
         ctx.save();
         ctx.setLineDash([3, 3]);
         ctx.strokeStyle = roles.fermi;
@@ -532,6 +640,20 @@ export class FloatingTraceGhost {
         ctx.stroke();
         ctx.restore();
       }
+      ctx.font = '8.5px system-ui, sans-serif';
+      ctx.fillStyle = roles.donor;
+      // J_sc dot
+      ctx.beginPath(); ctx.arc(tx(0), ty(-snap.solar.Jsc_mAcm2), 2.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillText('Jsc', tx(0) + 4, ty(-snap.solar.Jsc_mAcm2) - 2);
+      // V_oc dot
+      ctx.beginPath(); ctx.arc(tx(snap.solar.Voc_V), ty(0), 2.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillText('Voc', tx(snap.solar.Voc_V) - 18, ty(0) - 4);
+      // MPP dot
+      if (snap.solar.Pmax_mWcm2 > 0) {
+        ctx.fillStyle = roles.hole;
+        ctx.beginPath(); ctx.arc(tx(snap.solar.Vmp_V), ty(snap.solar.Jmp_mAcm2), 3.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillText('MPP', tx(snap.solar.Vmp_V) - 18, ty(snap.solar.Jmp_mAcm2) + 10);
+      }
     } else if (snap.pn) {
       this.activeParamKey = 'Vbias';
       const pts = snap.pn.ivSweep.map((p) => ({ x: p.V, y: Math.max(-10, Math.min(80, p.J_mAcm2)) }));
@@ -541,42 +663,121 @@ export class FloatingTraceGhost {
         snap.pn.V,
         Math.max(-10, Math.min(80, snap.pn.J_mAcm2)),
         roles.electron,
-        snap.photo.lampOn ? 'J-V (光照下移 -J_L)' : 'J-V 轨迹'
+        snap.pn.includeRG ? 'J-V (肖克利+势垒RG, mA/cm²)' : 'J-V (理想肖克利, mA/cm²)'
       );
     } else if (snap.ms) {
       this.activeParamKey = 'Vbias';
       const maxY = Math.max(25, ...snap.ms.ivSweep.map((p) => Math.abs(p.J_mAcm2)));
       const pts = snap.ms.ivSweep.map((p) => ({ x: p.V, y: Math.max(-maxY, Math.min(maxY, p.J_mAcm2)) }));
       this.activeXRange = [pts[0].x, pts[pts.length - 1].x];
-      drawCurve(pts, snap.ms.V, Math.max(-maxY, Math.min(maxY, snap.ms.J_mAcm2)), roles.donor, 'M-S J-V');
+      drawCurve(pts, snap.ms.V, Math.max(-maxY, Math.min(maxY, snap.ms.J_mAcm2)), roles.donor, `M-S J-V (${snap.ms.transportMechanism})`);
     } else if (snap.bjt) {
       this.activeParamKey = 'Vce';
       this.activeXRange = [0, 5];
-      const topCurve = snap.bjt.icCurves[snap.bjt.icCurves.length - 1].points.map((p) => ({ x: p.Vce, y: p.Ic_mA }));
-      drawCurve(topCurve, snap.bjt.Vce, snap.bjt.Ic_mA, roles.electron, `I_C-V_CE (β=${snap.bjt.beta.toFixed(0)})`);
+      // Plot the LIVE I_B active curve so the operating point (Vce, Ic) sits EXACTLY on its own curve!
+      const liveCurve = snap.bjt.activeCurve.points.map((p) => ({ x: p.Vce, y: p.Ic_mA }));
+      drawCurve(
+        liveCurve,
+        snap.bjt.Vce,
+        snap.bjt.Ic_mA,
+        roles.electron,
+        `I_C-V_CE (I_B=${snap.bjt.activeCurve.ib_uA.toFixed(1)}μA, β=${snap.bjt.beta.toFixed(0)})`
+      );
     } else if (snap.fet) {
-      this.activeParamKey = 'Vds';
-      this.activeXRange = [0, 6];
-      const topCurve = snap.fet.idCurves[0].points.map((p) => ({ x: p.Vds, y: p.Id_mA }));
-      drawCurve(topCurve, snap.fet.Vds, snap.fet.Id_mA, roles.field, `${snap.fet.kind.toUpperCase()} I_D-V_DS`);
+      if (this.fetChartMode === 'transfer') {
+        const tPts = snap.fet.transferCurve.map((p) => ({ x: p.Vgs, y: p.Id_mA }));
+        this.activeParamKey = 'Vgs';
+        this.activeXRange = [tPts[0].x, tPts[tPts.length - 1].x];
+        drawCurve(
+          tPts,
+          snap.fet.Vgs,
+          snap.fet.Id_mA,
+          roles.field,
+          `${snap.fet.kind.toUpperCase()} I_D-V_GS (V_DS=${snap.fet.Vds.toFixed(1)}V)`
+        );
+      } else {
+        this.activeParamKey = 'Vds';
+        this.activeXRange = [0, 6];
+        const livePts = snap.fet.activeOutputCurve.points.map((p) => ({ x: p.Vds, y: p.Id_mA }));
+        drawCurve(
+          livePts,
+          snap.fet.Vds,
+          snap.fet.Id_mA,
+          roles.field,
+          `${snap.fet.kind.toUpperCase()} I_D-V_DS (V_GS=${snap.fet.Vgs.toFixed(2)}V)`
+        );
+      }
     } else if (snap.stage === 'mos' && snap.mos) {
       this.activeParamKey = 'Vg';
       this.activeXRange = [-3, 4];
       const ptsLF = snap.mos.cvSweep.map((p) => ({ x: p.Vg, y: p.Clf_norm }));
       const ptsHF = snap.mos.cvSweep.map((p) => ({ x: p.Vg, y: p.Chf_norm }));
-      drawCurve(ptsLF, snap.mos.Vg, snap.mos.Clf_norm, roles.donor, '低频 C_LF / 高频 C_HF');
+      // SHARED [0, 1.05] Y-axis and [-3, 4] V X-axis for BOTH LF & HF C-V curves!
       const tx = (x: number) => padL + ((x - (-3)) / 7) * pw;
-      const ty = (y: number) => padT + ph - y * ph;
+      const ty = (y: number) => padT + ph - (y / 1.05) * ph;
+      ctx.strokeStyle = roles.donor;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ptsLF.forEach((p, i) => (i === 0 ? ctx.moveTo(tx(p.x), ty(p.y)) : ctx.lineTo(tx(p.x), ty(p.y))));
+      ctx.stroke();
       ctx.strokeStyle = roles.electron;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.7;
       ctx.beginPath();
       ptsHF.forEach((p, i) => (i === 0 ? ctx.moveTo(tx(p.x), ty(p.y)) : ctx.lineTo(tx(p.x), ty(p.y))));
       ctx.stroke();
+      // Operating points on BOTH curves at exact live V_G
+      const ox = Math.max(padL, Math.min(w - padR, tx(snap.mos.Vg)));
+      ctx.fillStyle = roles.donor;
+      ctx.beginPath(); ctx.arc(ox, ty(snap.mos.Clf_norm), 3.4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = roles.electron;
+      ctx.beginPath(); ctx.arc(ox, ty(snap.mos.Chf_norm), 3.4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = theme.inkCss;
+      ctx.font = '9.5px system-ui, sans-serif';
+      ctx.fillText('C/C_ox · 低频(绿) 高频(琥珀) V_G(V)', padL, 11);
+      ctx.font = '8px system-ui, sans-serif';
+      ctx.fillStyle = theme.mutedCss;
+      ctx.fillText('1.0', 2, ty(1.0) + 3);
+      ctx.fillText('0.0', 2, ty(0.0) + 2);
+      ctx.fillText('-3V', padL, h - 4);
+      ctx.fillText('4V', w - padR - 14, h - 4);
     } else if (snap.mosfet) {
-      this.activeParamKey = 'Vds';
-      this.activeXRange = [0, 5];
-      const topCurve = snap.mosfet.idCurves[snap.mosfet.idCurves.length - 1].points.map((p) => ({ x: p.Vds, y: p.Id_mA }));
-      drawCurve(topCurve, snap.mosfet.Vds, snap.mosfet.Id_mA, roles.electron, `I_D-V_DS`);
+      if (this.fetChartMode === 'transfer') {
+        const tPts = snap.mosfet.transferCurve.map((p) => ({ x: p.Vgs, y: p.Id_mA }));
+        this.activeParamKey = 'Vgs';
+        this.activeXRange = [tPts[0].x, tPts[tPts.length - 1].x];
+        drawCurve(
+          tPts,
+          snap.mosfet.Vgs,
+          snap.mosfet.Id_mA,
+          roles.electron,
+          `I_D-V_GS (固定 V_DS=${snap.mosfet.Vds.toFixed(1)}V, mA)`
+        );
+      } else {
+        this.activeParamKey = 'Vds';
+        this.activeXRange = [0, 5];
+        const livePts = snap.mosfet.activeOutputCurve.points.map((p) => ({ x: p.Vds, y: p.Id_mA }));
+        drawCurve(
+          livePts,
+          snap.mosfet.Vds,
+          snap.mosfet.Id_mA,
+          roles.electron,
+          `I_D-V_DS (V_GS=${snap.mosfet.Vgs.toFixed(2)}V, mA)`
+        );
+        ctx.save();
+        ctx.globalAlpha = 0.25;
+        const ysAll = [...livePts.map((p) => p.y), snap.mosfet.Id_mA];
+        const yMax = Math.max(1e-4, ...ysAll);
+        const tx = (x: number) => padL + (x / 5) * pw;
+        const ty = (y: number) => padT + ph - (Math.min(y, yMax) / yMax) * ph;
+        ctx.strokeStyle = roles.electron;
+        ctx.lineWidth = 1.0;
+        snap.mosfet.idCurves.forEach((c) => {
+          ctx.beginPath();
+          c.points.forEach((p, i) => (i === 0 ? ctx.moveTo(tx(p.Vds), ty(p.Id_mA)) : ctx.lineTo(tx(p.Vds), ty(p.Id_mA))));
+          ctx.stroke();
+        });
+        ctx.restore();
+      }
     }
 
     return true;

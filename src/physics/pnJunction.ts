@@ -9,12 +9,16 @@ export interface PNJunctionResult {
   Vd: number; // built-in potential (V)
   Veff: number; // effective barrier (V)
   highInjection: boolean;
+  depletionApproxValid: boolean; // false when V >= Vd - 3*Vt or high injection
+  includeRG: boolean;
   xp_um: number;
   xn_um: number;
   W_um: number;
   Emax_kVcm: number;
   Cj_nFcm2: number;
-  J_mAcm2: number;
+  J_mAcm2: number; // active total current density (depends on includeRG)
+  Jdiff_mAcm2: number; // pure ideal Shockley diffusion current density
+  Jrg_mAcm2: number; // depletion-region Sah-Noyce-Shockley G-R current density
   Js_mAcm2: number;
   JsLong_mAcm2: number;
   JsFinite_mAcm2: number;
@@ -22,6 +26,9 @@ export interface PNJunctionResult {
   Lp_um: number;
   Wp_um: number;
   Wn_um: number;
+  WpOverLn: number;
+  WnOverLp: number;
+  eiOffset_eV: number; // E_i - (E_c + E_v)/2 = (1/2) kT ln(Nv/Nc), consistent with Stages I & II
   // Spatial profiles along normalized u in [-1, 1]
   u: number[];
   xUm: number[];
@@ -35,18 +42,39 @@ export interface PNJunctionResult {
   efp_eV: number[];
   n_cm3: number[];
   p_cm3: number[];
-  // I-V sweep curve
-  ivSweep: { V: number; J_mAcm2: number }[];
+  // I-V sweep curve (with bias-dependent W(V) recomputed at every point!)
+  ivSweep: { V: number; J_mAcm2: number; Jdiff_mAcm2: number; Jrg_mAcm2: number; W_um: number }[];
   xWindowUm: number;
 }
 
 function softFloorBarrier(rawBarrier: number, Vt: number): number {
   const floor = 2 * Vt;
   const diff = rawBarrier - floor;
-  // softplus: floor + Vt * ln(1 + exp(diff / Vt)) -> smoothly floors at 2*Vt
   if (diff / Vt > 35) return rawBarrier;
   if (diff / Vt < -35) return floor;
   return floor + Vt * Math.log(1 + Math.exp(diff / Vt));
+}
+
+/**
+ * Overflow-safe evaluation of sinh((W - u) / L) / sinh(W / L) for u in [0, W].
+ */
+function finiteBaseRatio(u_cm: number, W_cm: number, L_cm: number): number {
+  if (u_cm <= 0) return 1;
+  if (u_cm >= W_cm) return 0;
+  const wL = W_cm / Math.max(1e-9, L_cm);
+  const uL = u_cm / Math.max(1e-9, L_cm);
+  if (wL > 18) {
+    // Exact asymptotic form with zero overflow: exp(-u/L) * (1 - exp(-2(W-u)/L)) / (1 - exp(-2W/L))
+    return Math.exp(-uL) * (1 - Math.exp(-2 * (wL - uL)));
+  }
+  const denom = Math.sinh(wL);
+  return denom > 0 ? Math.sinh(wL - uL) / denom : 1 - u_cm / W_cm;
+}
+
+function cothSafe(x: number): number {
+  const xc = Math.max(1e-4, x);
+  if (xc > 18) return 1;
+  return 1 / Math.tanh(xc);
 }
 
 export function solvePNJunction(
@@ -56,39 +84,63 @@ export function solvePNJunction(
   V: number,
   samples = 141,
   Wp_um = 45,
-  Wn_um = 45
+  Wn_um = 45,
+  includeRG = false
 ): PNJunctionResult {
   const eqP = solveEquilibriumCarriers(0, Na, T);
   const eqN = solveEquilibriumCarriers(Nd, 0, T);
   const Vt = thermalVoltage(T);
   const ni = eqP.ni;
+  const Eg = eqP.Eg;
+  const eiOffset_eV = eqP.ei_eV; // (1/2) kT ln(Nv / Nc)
 
-  const Vd = Math.max(0.05, Vt * Math.log((Na * Nd) / (ni * ni)));
+  // Unified built-in potential from both sides' equilibrium Fermi levels
+  const Vd = Math.max(0.05, eqN.ef_eV - eqP.ef_eV);
   const rawBarrier = Vd - V;
   const Veff = softFloorBarrier(rawBarrier, Vt);
-  const highInjection = V > Vd - 2.5 * Vt;
 
-  const xp_cm = Math.sqrt((2 * EPS_SI * Veff * Nd) / (Q_E * Na * (Na + Nd)));
-  const xn_cm = Math.sqrt((2 * EPS_SI * Veff * Na) / (Q_E * Nd * (Na + Nd)));
-  const W_cm = xp_cm + xn_cm;
-  const Emax_Vcm = -(Q_E * Na * xp_cm) / EPS_SI; // negative, points N -> P
+  const np0 = eqP.n0;
+  const pn0 = eqN.p0;
+  const pBulk = eqP.p0;
+  const nBulk = eqN.n0;
 
-  // Choose spatial window wide enough for depletion width + diffusion tails
+  const expV = Math.exp(Math.max(-650, Math.min(650, V / Vt))) - 1;
+  const deltaNp0 = np0 * expV;
+  const deltaPn0 = pn0 * expV;
+  const highInjection = deltaNp0 > 0.1 * pBulk || deltaPn0 > 0.1 * nBulk;
+  const depletionApproxValid = V < Vd - 3 * Vt && !highInjection;
+
+  const computeW = (vBias: number): { xp_cm: number; xn_cm: number; W_cm: number; vEff: number } => {
+    const ve = softFloorBarrier(Vd - vBias, Vt);
+    const xp = Math.sqrt((2 * EPS_SI * ve * Nd) / (Q_E * Na * (Na + Nd)));
+    const xn = Math.sqrt((2 * EPS_SI * ve * Na) / (Q_E * Nd * (Na + Nd)));
+    return { xp_cm: xp, xn_cm: xn, W_cm: xp + xn, vEff: ve };
+  };
+
+  const { xp_cm, xn_cm, W_cm } = computeW(V);
+  const Emax_Vcm = -(Q_E * Na * xp_cm) / EPS_SI;
+
   const xp_um = xp_cm * 1e4;
   const xn_um = xn_cm * 1e4;
   const W_um = W_cm * 1e4;
-  const xHalfUm = Math.max(2.2, Math.min(18, Math.max(xp_um, xn_um) * 2.6 + 1.0));
-  const xHalfCm = xHalfUm * 1e-4;
 
-  // Minority diffusion lengths (representative Si tau ~ 0.5 us)
+  // Minority diffusion lengths (representative Si tau = 0.5 us)
   const tau_s = 0.5e-6;
   const Ln_cm = Math.sqrt(eqP.Dn * tau_s);
   const Lp_cm = Math.sqrt(eqN.Dp * tau_s);
+  const Wp_cm = Math.max(0.5e-4, Wp_um * 1e-4);
+  const Wn_cm = Math.max(0.5e-4, Wn_um * 1e-4);
+  const WpOverLn = Wp_cm / Math.max(1e-8, Ln_cm);
+  const WnOverLp = Wn_cm / Math.max(1e-8, Lp_cm);
 
-  const np0 = (ni * ni) / Na;
-  const pn0 = (ni * ni) / Nd;
-  const Vcap = Math.min(V, Vd - 0.04); // avoid non-physical exponential blowup in display profiles
-  const injFactor = Math.exp(Math.max(-40, Math.min(32, Vcap / Vt))) - 1;
+  // Spatial window spans depletion width plus enough neutral diffusion region to reveal sinh/coth curvature
+  const minDiffSpan = Math.min(28, Math.max(Wp_um, Wn_um) * 0.45);
+  const xHalfUm = Math.max(2.4, Math.min(55, Math.max(xp_um, xn_um) * 2.2 + minDiffSpan));
+  const xHalfCm = xHalfUm * 1e-4;
+
+  // Safe display injection factor (matches exact exp(V/Vt)-1 up to flatband limit)
+  const Vdisp = Math.min(V, Vd - 0.02);
+  const injDisp = Math.exp(Math.max(-60, Math.min(60, Vdisp / Vt))) - 1;
 
   const u: number[] = [];
   const xUm: number[] = [];
@@ -103,10 +155,8 @@ export function solvePNJunction(
   const n_cm3: number[] = [];
   const p_cm3: number[] = [];
 
-  const Eg = eqP.Eg;
-  // Set E_Fp = 0 eV on P side as energy reference; on N side E_Fn = -q * V
-  // In P neutral bulk: E_iP - E_Fp = Vt * ln(Na / ni)
-  const eiP = Vt * Math.log(Na / ni);
+  // Reference: P-side quasi-Fermi E_Fp = 0 eV; P-bulk E_iP = eqP.ei_eV - eqP.ef_eV (includes intrinsic offset!)
+  const eiP = eqP.ei_eV - eqP.ef_eV;
 
   for (let i = 0; i < samples; i++) {
     const ui = -1 + (2 * i) / (samples - 1);
@@ -145,68 +195,83 @@ export function solvePNJunction(
 
     const ei = eiP - psi;
     ei_eV.push(ei);
-    ec_eV.push(ei + Eg / 2);
-    ev_eV.push(ei - Eg / 2);
+    ec_eV.push(ei + Eg / 2 - eiOffset_eV);
+    ev_eV.push(ei - Eg / 2 - eiOffset_eV);
 
-    // Carrier concentration & quasi-Fermi levels across P, depletion, and N
-    // Convention: P-bulk grounded (psi = 0, E_Fp = 0), N-bulk biased at E_Fn = +V (so psi_N = V_D - V).
     let nVal: number;
     let pVal: number;
     let efnOut: number;
     let efpOut: number;
     if (x_cm < -xp_cm) {
-      const dist = -xp_cm - x_cm;
-      const deltaN = np0 * injFactor * Math.exp(-dist / Math.max(1e-5, Ln_cm * 0.15));
-      nVal = Math.max(1e-6, np0 + deltaN);
-      pVal = Math.max(1e-6, Na + Math.max(0, deltaN));
+      // Exact finite-base hyperbolic sine solution in P-neutral region (NO 0.15*Ln fake length!)
+      const uP = -xp_cm - x_cm;
+      const shape = finiteBaseRatio(uP, Wp_cm, Ln_cm);
+      const deltaN = np0 * injDisp * shape;
+      nVal = Math.max(1e-12, np0 + deltaN);
+      pVal = Math.max(1e-12, pBulk + Math.max(0, deltaN));
       efpOut = 0;
       efnOut = ei + Vt * Math.log(nVal / ni);
     } else if (x_cm > xn_cm) {
-      const dist = x_cm - xn_cm;
-      const deltaP = pn0 * injFactor * Math.exp(-dist / Math.max(1e-5, Lp_cm * 0.15));
-      pVal = Math.max(1e-6, pn0 + deltaP);
-      nVal = Math.max(1e-6, Nd + Math.max(0, deltaP));
+      // Exact finite-base hyperbolic sine solution in N-neutral region (NO 0.15*Lp fake length!)
+      const uN = x_cm - xn_cm;
+      const shape = finiteBaseRatio(uN, Wn_cm, Lp_cm);
+      const deltaP = pn0 * injDisp * shape;
+      pVal = Math.max(1e-12, pn0 + deltaP);
+      nVal = Math.max(1e-12, nBulk + Math.max(0, deltaP));
       efnOut = V;
       efpOut = ei - Vt * Math.log(pVal / ni);
     } else {
-      // Standard Shockley flat quasi-Fermi approximation across depletion region: E_Fn = +V, E_Fp = 0
       efnOut = V;
       efpOut = 0;
-      nVal = Math.max(1e-6, ni * Math.exp(Math.max(-35, Math.min(35, (efnOut - ei) / Vt))));
-      pVal = Math.max(1e-6, ni * Math.exp(Math.max(-35, Math.min(35, (ei - efpOut) / Vt))));
+      nVal = Math.max(1e-12, ni * Math.exp(Math.max(-60, Math.min(60, (efnOut - ei) / Vt))));
+      pVal = Math.max(1e-12, ni * Math.exp(Math.max(-60, Math.min(60, (ei - efpOut) / Vt))));
     }
 
     n_cm3.push(nVal);
     p_cm3.push(pVal);
-
     efn_eV.push(efnOut);
     efp_eV.push(efpOut);
   }
 
-  // Ideal Shockley + finite-base coth(W/L) + depletion RG current density (mA/cm^2)
-  const Wp_cm = Math.max(0.5e-4, Wp_um * 1e-4);
-  const Wn_cm = Math.max(0.5e-4, Wn_um * 1e-4);
-  const cothWp = 1 / Math.tanh(Math.max(0.02, Math.min(20, Wp_cm / Math.max(1e-6, Ln_cm))));
-  const cothWn = 1 / Math.tanh(Math.max(0.02, Math.min(20, Wn_cm / Math.max(1e-6, Lp_cm))));
-  const JsLong_Acm2 = Q_E * ni * ni * (eqP.Dn / (Na * Ln_cm) + eqN.Dp / (Nd * Lp_cm));
-  const JsFinite_Acm2 =
-    Q_E * ni * ni * ((eqP.Dn / (Na * Ln_cm)) * cothWp + (eqN.Dp / (Nd * Lp_cm)) * cothWn);
+  // Exact long-base & finite-base saturation current densities (Meng Qingju p. 77 eq. 2-3-17, Liu Enke p. 166)
+  const cothWp = cothSafe(WpOverLn);
+  const cothWn = cothSafe(WnOverLp);
+  const JsLong_Acm2 = Q_E * ((eqP.Dn * np0) / Ln_cm + (eqN.Dp * pn0) / Lp_cm);
+  const JsFinite_Acm2 = Q_E * ((eqP.Dn * np0) / Ln_cm) * cothWp + Q_E * ((eqN.Dp * pn0) / Lp_cm) * cothWn;
   const Js_Acm2 = JsFinite_Acm2;
-  const calcJ = (vBias: number): number => {
-    const vEff = Math.min(vBias, Vd + 0.08);
-    const jDiff = Js_Acm2 * (Math.exp(Math.max(-40, Math.min(34, vEff / Vt))) - 1);
-    const jRg =
-      ((Q_E * ni * W_cm) / (2 * tau_s)) * (Math.exp(Math.max(-40, Math.min(34, vEff / (2 * Vt)))) - 1);
-    const totalA = jDiff + jRg;
-    return totalA * 1e3; // mA/cm^2
+
+  const evalCurrentComponents = (vBias: number): { jDiff_mA: number; jRg_mA: number; jTot_mA: number; W_um: number } => {
+    const { W_cm: wBias } = computeW(vBias);
+    const vCap = Math.min(vBias, Vd + 0.15);
+    const jDiffA = Js_Acm2 * Math.expm1(Math.max(-60, Math.min(60, vCap / Vt)));
+    // Sah-Noyce-Shockley depletion G-R current using W(vBias) recomputed at EACH bias!
+    const jRgA =
+      ((Q_E * ni * wBias) / (2 * tau_s)) * Math.expm1(Math.max(-60, Math.min(60, vCap / (2 * Vt))));
+    const jDiff_mA = jDiffA * 1e3;
+    const jRg_mA = jRgA * 1e3;
+    return {
+      jDiff_mA,
+      jRg_mA,
+      jTot_mA: includeRG ? jDiff_mA + jRg_mA : jDiff_mA,
+      W_um: wBias * 1e4,
+    };
   };
 
-  const ivSweep: { V: number; J_mAcm2: number }[] = [];
+  const curr = evalCurrentComponents(V);
+
+  const ivSweep: PNJunctionResult['ivSweep'] = [];
   const vMin = -3.0;
   const vMax = Math.min(1.05, Vd + 0.05);
   for (let i = 0; i <= 80; i++) {
     const vb = vMin + (i / 80) * (vMax - vMin);
-    ivSweep.push({ V: vb, J_mAcm2: calcJ(vb) });
+    const c = evalCurrentComponents(vb);
+    ivSweep.push({
+      V: vb,
+      J_mAcm2: c.jTot_mA,
+      Jdiff_mAcm2: c.jDiff_mA,
+      Jrg_mAcm2: c.jRg_mA,
+      W_um: c.W_um,
+    });
   }
 
   return {
@@ -217,12 +282,16 @@ export function solvePNJunction(
     Vd,
     Veff,
     highInjection,
+    depletionApproxValid,
+    includeRG,
     xp_um,
     xn_um,
     W_um,
     Emax_kVcm: Emax_Vcm / 1e3,
     Cj_nFcm2: (EPS_SI / W_cm) * 1e9,
-    J_mAcm2: calcJ(V),
+    J_mAcm2: curr.jTot_mA,
+    Jdiff_mAcm2: curr.jDiff_mA,
+    Jrg_mAcm2: curr.jRg_mA,
     Js_mAcm2: Js_Acm2 * 1e3,
     JsLong_mAcm2: JsLong_Acm2 * 1e3,
     JsFinite_mAcm2: JsFinite_Acm2 * 1e3,
@@ -230,6 +299,9 @@ export function solvePNJunction(
     Lp_um: Lp_cm * 1e4,
     Wp_um,
     Wn_um,
+    WpOverLn,
+    WnOverLp,
+    eiOffset_eV,
     u,
     xUm,
     rho_Ccm3,

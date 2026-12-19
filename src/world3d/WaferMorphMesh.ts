@@ -34,11 +34,14 @@ export class WaferMorphMesh {
   private depletionRight: THREE.Mesh;
   private depletionWedge: THREE.Mesh;
   private depletionWedgeBasePos: Float32Array;
+  private bottomDepletionWedge: THREE.Mesh;
+  private bottomDepletionWedgeBasePos: Float32Array;
 
   private oxideMesh: THREE.Mesh;
   private oxideEdge: THREE.LineSegments;
   private oxideFieldSpears: THREE.Group;
   private topGateMesh: THREE.Mesh;
+  private bottomGateMesh: THREE.Mesh;
 
   private sourcePocket: THREE.Mesh;
   private drainPocket: THREE.Mesh;
@@ -113,6 +116,14 @@ export class WaferMorphMesh {
     this.depletionWedgeBasePos = new Float32Array(
       this.depletionWedge.geometry.attributes.position.array
     );
+    this.bottomDepletionWedge = new THREE.Mesh(
+      new THREE.BoxGeometry(3.6, 1.0, this.halfZ * 1.92, 24, 1, 1),
+      depMat()
+    );
+    this.bottomDepletionWedgeBasePos = new Float32Array(
+      this.bottomDepletionWedge.geometry.attributes.position.array
+    );
+    this.bottomDepletionWedge.visible = false;
 
     // Frosted Quartz SiO2 layer
     this.oxideMesh = new THREE.Mesh(
@@ -159,6 +170,17 @@ export class WaferMorphMesh {
         opacity: 0.9,
       })
     );
+    this.bottomGateMesh = new THREE.Mesh(
+      unitBox,
+      new THREE.MeshStandardMaterial({
+        color: 0x88769e,
+        roughness: 0.35,
+        metalness: 0.22,
+        transparent: true,
+        opacity: 0.85,
+      })
+    );
+    this.bottomGateMesh.visible = false;
 
     // N+ Source & Drain pockets for MOSFET
     const sdMat = new THREE.MeshStandardMaterial({
@@ -215,12 +237,14 @@ export class WaferMorphMesh {
       this.depletionLeft,
       this.depletionRight,
       this.depletionWedge,
+      this.bottomDepletionWedge,
       this.sourcePocket,
       this.drainPocket,
       this.inversionMesh,
       this.oxideMesh,
       this.oxideFieldSpears,
       this.topGateMesh,
+      this.bottomGateMesh,
       this.leftContact,
       this.rightContact,
       this.streamDots
@@ -377,6 +401,16 @@ export class WaferMorphMesh {
       gMat.color.copy(this.curGateColor);
       gMat.opacity = 0.85 * this.curGateOp * macroBodyFade;
     }
+    // Symmetric bottom P+ gate visible ONLY on double-gate JFET (factor 2), hidden on single-gate MESFET (factor 1)!
+    this.bottomGateMesh.visible = snap.stage === 'jfet' && this.curGateOp > 0.04;
+    if (this.bottomGateMesh.visible) {
+      const gateH = 0.22;
+      this.bottomGateMesh.position.set(0, -this.halfY - gateH * 0.5, zCenter);
+      this.bottomGateMesh.scale.set(this.halfX * 1.24, gateH, zCutLen * 0.92);
+      const bgMat = this.bottomGateMesh.material as THREE.MeshStandardMaterial;
+      bgMat.color.setHex(roleHex.acceptor);
+      bgMat.opacity = 0.85 * this.curGateOp * macroBodyFade;
+    }
 
     // N+ Source / Drain Pockets
     this.sourcePocket.visible = this.curSdScale > 0.04;
@@ -400,8 +434,9 @@ export class WaferMorphMesh {
     this.depletionLeft.visible = false;
     this.depletionRight.visible = false;
     this.depletionWedge.visible = false;
+    this.bottomDepletionWedge.visible = false;
     const depEmissive = (highlightedTarget === 'depletion-zone' ? 0.45 : 0.18) * theme.emissiveScale;
-    for (const dm of [this.depletionLeft, this.depletionRight, this.depletionWedge]) {
+    for (const dm of [this.depletionLeft, this.depletionRight, this.depletionWedge, this.bottomDepletionWedge]) {
       const mat = dm.material as THREE.MeshStandardMaterial;
       mat.color.setHex(roleHex.acceptor);
       mat.emissive.setHex(roleHex.acceptor);
@@ -444,7 +479,9 @@ export class WaferMorphMesh {
         this.depletionLeft.scale.set(wVis, this.halfY * 1.96, zCutLen * 0.96);
       }
     } else if ((snap.stage === 'jfet' || snap.stage === 'mesfet') && snap.fet) {
+      const isDoubleGate = snap.fet.gateStructure === 'double-gate';
       this.depletionWedge.visible = true;
+      this.bottomDepletionWedge.visible = isDoubleGate;
       const posAttr = this.depletionWedge.geometry.attributes.position as THREE.BufferAttribute;
       const fet = snap.fet;
       for (let i = 0; i < posAttr.count; i++) {
@@ -452,15 +489,31 @@ export class WaferMorphMesh {
         const u = Math.max(-1, Math.min(1, vx / 1.8));
         const idx = Math.round(((u + 1) * 0.5) * (fet.channelOpenRatio.length - 1));
         const depFrac = 1 - fet.channelOpenRatio[idx];
-        // Anchor top at halfY and extend downward by depFrac * 1.75
         const isBottom = this.depletionWedgeBasePos[i * 3 + 1] < 0;
-        const targetH = Math.max(0.12, depFrac * 1.75);
+        const targetH = Math.max(0.08, depFrac * (isDoubleGate ? 0.90 : 1.75));
         posAttr.setY(i, isBottom ? this.halfY - targetH : this.halfY);
       }
       posAttr.needsUpdate = true;
       this.depletionWedge.position.set(0, 0, zCenter);
       this.depletionWedge.scale.set(1.08, 1, zCutLen / zFull);
+
+      if (isDoubleGate) {
+        const bPos = this.bottomDepletionWedge.geometry.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < bPos.count; i++) {
+          const vx = this.bottomDepletionWedgeBasePos[i * 3];
+          const u = Math.max(-1, Math.min(1, vx / 1.8));
+          const idx = Math.round(((u + 1) * 0.5) * (fet.channelOpenRatio.length - 1));
+          const depFrac = 1 - fet.channelOpenRatio[idx];
+          const isTop = this.bottomDepletionWedgeBasePos[i * 3 + 1] > 0;
+          const targetH = Math.max(0.08, depFrac * 0.90);
+          bPos.setY(i, isTop ? -this.halfY + targetH : -this.halfY);
+        }
+        bPos.needsUpdate = true;
+        this.bottomDepletionWedge.position.set(0, 0, zCenter);
+        this.bottomDepletionWedge.scale.set(1.08, 1, zCutLen / zFull);
+      }
     } else if (snap.stage === 'mos' && snap.mos && snap.mos.psiS > 0.04) {
+      this.bottomDepletionWedge.visible = false;
       const depH = Math.max(0.12, Math.min(1.45, snap.mos.xd_um * 1.3));
       this.depletionLeft.visible = true;
       this.depletionLeft.position.set(0, this.halfY - depH * 0.5, zCenter);

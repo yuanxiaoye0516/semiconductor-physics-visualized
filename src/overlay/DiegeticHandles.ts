@@ -62,6 +62,16 @@ export class DiegeticHandles {
   private specs: HandleSpec[] = [];
   private popoverEl: HTMLElement | null = null;
   private popoverKey: string | null = null;
+  private lastStateRef: AppState | null = null;
+
+  private getCurrentRecombToggle<K extends 'mode' | 'material' | 'model'>(
+    kind: K
+  ): K extends 'mode' ? 'transient' | 'spatial' : K extends 'material' ? 'n' | 'p' : 'constant-tau' | 'coupled-mechanisms' {
+    const p = this.lastStateRef?.params;
+    if (kind === 'mode') return ((p?.recombMode ?? 'transient') === 'transient' ? 'spatial' : 'transient') as never;
+    if (kind === 'material') return ((p?.recombMaterial ?? 'n') === 'n' ? 'p' : 'n') as never;
+    return ((p?.recombModel ?? 'constant-tau') === 'constant-tau' ? 'coupled-mechanisms' : 'constant-tau') as never;
+  }
 
   constructor(
     container: HTMLElement,
@@ -243,11 +253,16 @@ export class DiegeticHandles {
           },
           {
             id: 'eqBalance',
-            label: '⚖ 平衡静止验证',
+            label: '实验模式 A/B/C',
             axis: 'toggle',
             unit: '',
             worldPos: (_s, hx, hy, hz) => [hx * 0.48, -hy - 0.12, hz * 0.8],
-            readValue: (st) => (st.params.equilibriumBalance ? '已开启 (净电流=0)' : '点此看漂移扩散相消'),
+            readValue: (st) =>
+              st.params.transportMode === 'equilibrium'
+                ? 'C·非均匀热平衡(J=0)'
+                : st.params.transportMode === 'competition'
+                  ? 'B·漂移扩散竞争'
+                  : 'A·零场纯扩散',
             onToggle: this.onToggleBalance,
           },
           commonT,
@@ -269,7 +284,7 @@ export class DiegeticHandles {
           },
           {
             id: 'tauN_us',
-            label: '⏳ 少子寿命 $\\tau_n$',
+            label: '⏳ 复合寿命 $\\tau$',
             axis: 'x',
             paramKey: 'tauN_us',
             min: 0.1,
@@ -278,7 +293,51 @@ export class DiegeticHandles {
             sensitivity: 2.5,
             unit: 'μs',
             worldPos: (_s, hx, hy, hz) => [hx * 0.35, -hy - 0.12, hz * 0.8],
-            readValue: (st) => `${st.params.tauN_us.toFixed(2)} μs`,
+            readValue: (st, sc) => `${st.params.tauN_us.toFixed(2)} μs (${sc.recomb.lengthSymbol}=${sc.recomb.L_um.toFixed(0)} μm)`,
+          },
+          {
+            id: 'recombTime_us',
+            label: '⏱ 演化时刻 $t$',
+            axis: 'x',
+            paramKey: 'recombTime_us',
+            min: 0,
+            max: 8.0,
+            step: 0.05,
+            sensitivity: 4.0,
+            unit: 'μs',
+            visible: (st) => st.params.recombMode === 'transient',
+            worldPos: (_s, hx, hy, hz) => [-hx * 0.15, -hy - 0.12, hz * 0.8],
+            readValue: (_st, sc) => `${sc.recomb.time_us.toFixed(2)} μs`,
+          },
+          {
+            id: 'recombMode',
+            label: '模式 A/B',
+            axis: 'toggle',
+            unit: '',
+            worldPos: (_s, hx, hy, hz) => [-hx * 0.65, hy + 0.12, hz * 0.7],
+            readValue: (st) => (st.params.recombMode === 'spatial' ? 'B·边界空间扩散' : 'A·均匀时间响应'),
+            onToggle: () =>
+              this.onParamChange('recombMode', this.getCurrentRecombToggle('mode')),
+          },
+          {
+            id: 'recombMaterial',
+            label: '材料 N/P',
+            axis: 'toggle',
+            unit: '',
+            worldPos: (_s, _hx, hy, hz) => [0.0, hy + 0.12, hz * 0.7],
+            readValue: (st) => (st.params.recombMaterial === 'p' ? 'P型 (少子 e⁻)' : 'N型 (少子 h⁺)'),
+            onToggle: () =>
+              this.onParamChange('recombMaterial', this.getCurrentRecombToggle('material')),
+          },
+          {
+            id: 'recombModel',
+            label: '寿命模型',
+            axis: 'toggle',
+            unit: '',
+            worldPos: (_s, hx, hy, hz) => [hx * 0.65, hy + 0.12, hz * 0.7],
+            readValue: (st) => (st.params.recombModel === 'coupled-mechanisms' ? '三机制耦合' : '恒定有效τ'),
+            onToggle: () =>
+              this.onParamChange('recombModel', this.getCurrentRecombToggle('model')),
           },
           commonT,
         ];
@@ -348,6 +407,29 @@ export class DiegeticHandles {
             worldPos: (s, hx, hy, hz) => [-hx * 0.72 - s.contact.gapNorm * 0.65, hy + 0.08, hz * 0.85],
             readValue: (st, sc) =>
               `${st.params.Wp_um.toFixed(1)} μm${sc.pn && st.params.Wp_um < sc.pn.Ln_um * 0.5 ? ' (短基区)' : ''}`,
+          },
+          {
+            id: 'Wn_um',
+            label: 'N区宽 $W_N$',
+            axis: 'x',
+            paramKey: 'Wn_um',
+            min: 1.0,
+            max: 60.0,
+            step: 0.5,
+            sensitivity: 28,
+            unit: 'μm',
+            worldPos: (s, hx, hy, hz) => [hx * 0.72 + s.contact.gapNorm * 0.65, hy + 0.08, hz * 0.85],
+            readValue: (st, sc) =>
+              `${st.params.Wn_um.toFixed(1)} μm${sc.pn && st.params.Wn_um < sc.pn.Lp_um * 0.5 ? ' (短基区)' : ''}`,
+          },
+          {
+            id: 'pnIncludeRG',
+            label: '电流模型',
+            axis: 'toggle',
+            unit: '',
+            worldPos: (_s, _hx, hy, hz) => [0, -hy - 0.14, hz * 0.85],
+            readValue: (st) => (st.params.pnIncludeRG ? '肖克利+势垒RG' : '理想肖克利'),
+            onToggle: () => this.onParamChange('pnIncludeRG', !this.lastStateRef?.params.pnIncludeRG),
           },
         ];
       case 'solar':
@@ -509,7 +591,7 @@ export class DiegeticHandles {
             axis: 'y',
             paramKey: 'Vgs',
             min: -3.2,
-            max: stage === 'jfet' ? 0 : 0.3,
+            max: stage === 'jfet' ? 0 : 0.85,
             step: 0.05,
             sensitivity: 2.0,
             unit: 'V',
@@ -529,6 +611,73 @@ export class DiegeticHandles {
             worldPos: (_s, hx) => [hx + 0.25, 0, 0],
             readValue: (st) => `${st.params.Vds.toFixed(2)} V`,
           },
+          {
+            id: 'fetA_um',
+            label: stage === 'jfet' ? '半厚 $a$' : '沟道厚 $a$',
+            axis: 'y',
+            paramKey: 'fetA_um',
+            min: 0.15,
+            max: 1.0,
+            step: 0.02,
+            sensitivity: 0.5,
+            unit: 'μm',
+            worldPos: (_s, hx, hy, hz) => [hx * 0.62, -hy - 0.12, hz * 0.8],
+            readValue: (st, sc) => `${st.params.fetA_um.toFixed(2)} μm (${sc.fet?.modeType === 'enhancement' ? '增强型' : '耗尽型'})`,
+          },
+          {
+            id: 'Nd',
+            label: '沟道掺杂 $N_D$',
+            axis: 'x',
+            paramKey: 'Nd',
+            min: 15,
+            max: 17.5,
+            step: 0.1,
+            scale: 'log10',
+            sensitivity: 2.0,
+            unit: 'cm⁻³',
+            worldPos: (_s, hx, hy, hz) => [-hx * 0.45, -hy - 0.12, hz * 0.8],
+            readValue: (st) => fmtSci(st.params.Nd),
+          },
+          ...(stage === 'mesfet'
+            ? [
+                {
+                  id: 'phiM',
+                  label: '栅功函 $\\phi_m$',
+                  axis: 'x' as const,
+                  paramKey: 'phiM' as const,
+                  min: 4.5,
+                  max: 5.2,
+                  step: 0.02,
+                  sensitivity: 0.6,
+                  unit: 'eV',
+                  worldPos: (_s: PhysicsSnapshot, hx: number, hy: number, hz: number) => [hx * 0.55, hy + 0.3, hz * 0.6] as [number, number, number],
+                  readValue: (st: AppState) => `${st.params.phiM.toFixed(2)} eV`,
+                },
+                {
+                  id: 'mesfetModePreset',
+                  label: '⇄ 常开耗尽 / 常关增强',
+                  axis: 'toggle' as const,
+                  unit: '',
+                  worldPos: (_s: PhysicsSnapshot, _hx: number, hy: number, hz: number) => [0, -hy - 0.14, hz * 0.85] as [number, number, number],
+                  readValue: (_st: AppState, sc: PhysicsSnapshot) =>
+                    sc.fet?.modeType === 'enhancement' ? '当前：常关增强型' : '当前：常开耗尽型',
+                  onToggle: () => {
+                    const isEnh = this.lastStateRef && this.lastStateRef.params.fetA_um <= 0.32 && this.lastStateRef.params.Nd <= 6e15;
+                    if (isEnh) {
+                      this.onParamChange('Nd', 2e16);
+                      this.onParamChange('fetA_um', 0.50);
+                      this.onParamChange('phiM', 4.95);
+                      this.onParamChange('Vgs', -0.6);
+                    } else {
+                      this.onParamChange('Nd', 4e15);
+                      this.onParamChange('fetA_um', 0.24);
+                      this.onParamChange('phiM', 5.00);
+                      this.onParamChange('Vgs', 0.68);
+                    }
+                  },
+                },
+              ]
+            : []),
           {
             id: 'swapGate',
             label: stage === 'jfet' ? '⇄ 原位换肖特基金属栅' : '⇄ 原位换 P⁺ 结栅',
@@ -792,6 +941,7 @@ export class DiegeticHandles {
   }
 
   render(world: SiliconWorld3D, state: AppState, snap: PhysicsSnapshot, stateProvider: () => AppState): void {
+    this.lastStateRef = state;
     if (this.activeStageKey !== state.stage) {
       this.mountHandles(state.stage, stateProvider);
     }

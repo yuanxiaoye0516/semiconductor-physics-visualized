@@ -481,7 +481,7 @@ export const LAW_GRAPHS: Record<StageId, StageLawGraph> = {
             label: '稳态衰减方程',
             latex: 'D_n\\frac{\\mathrm{d}^2\\Delta n}{\\mathrm{d}x^2} = \\frac{\\Delta n}{\\tau_n} \\Rightarrow \\Delta n(x) = \\Delta n(0)e^{-x/L_n}',
             note: '关掉体内光照后，右侧边界浓度随距离按特征长度 L_n 指数滑落。',
-            evalLive: (s) => `L_n = ${s.transport.LnUm.toFixed(1)} μm`,
+            evalLive: (s) => `L = ${s.recomb.L_um.toFixed(1)} μm`,
           },
         ],
       },
@@ -497,7 +497,7 @@ export const LAW_GRAPHS: Record<StageId, StageLawGraph> = {
             label: '扩散长度',
             latex: 'L_n = \\sqrt{D_n\\,\\tau_n}',
             note: '扩散越快（D_n↑）、活得越久（τ_n↑），少子平均跑得越远。',
-            evalLive: (s) => `τ_n = ${s.transport.tauN_us.toFixed(2)} μs`,
+            evalLive: (s) => `τ_eff = ${s.recomb.tauEff_us.toFixed(2)} μs`,
           },
           {
             id: 'ln-srh',
@@ -663,8 +663,8 @@ export const LAW_GRAPHS: Record<StageId, StageLawGraph> = {
           {
             id: 'ic-slope',
             label: '① 基区直线斜坡',
-            latex: 'I_C = q A D_n \\frac{n_B(0)}{W_B} = I_S\\,e^{qV_{BE}/(k_B T)}',
-            note: '基区 W_B 越薄，电子浓度直斜坡越陡，集电极主流 I_C 越大！',
+            latex: 'I_C = q A D_n \\frac{\\Delta n_B(0)}{W_{B,\\mathrm{eff}}} = I_S\\,e^{qV_{BE}/(k_B T)}',
+            note: '有效中性基区 W_B,eff 越薄，过剩电子浓度直斜坡越陡，集电极主流 I_C 越大！',
             evalLive: (s) => `I_C = ${s.bjt?.Ic_mA.toFixed(2) ?? '—'} mA`,
           },
           {
@@ -723,7 +723,7 @@ export const LAW_GRAPHS: Record<StageId, StageLawGraph> = {
       {
         id: 'bjt-q1',
         question: '为什么 BJT 的基区必须做得比 L_n 薄得多？',
-        insight: '因为 β ≈ 2L_n²/W_B²；一旦 W_B 超过 L_n，闯进基区的电子全在半路复合消失，放大作用立刻垮塌。',
+        insight: '输运系数 α_T = sech(W_B,eff / L_n) 随宽度连续下降：即使 W_B,eff = L_n，仍有约 64.8% 的电子抵达集电极（不会瞬间归零！）；但只有在 W_B,eff ≪ L_n 且发射效率 γ≈1 时，增益 β = α/(1-α) 才能大幅提高（放大能量来自外部直流电源 V_CE）。',
         focusNodeId: 'beta',
         targetFormId: 'beta-ratio',
         wormhole: { targetStage: 'recombination', label: '回「⑤ 复合与扩散长度」看 L_n 的来历' },
@@ -842,7 +842,7 @@ export const LAW_GRAPHS: Record<StageId, StageLawGraph> = {
             id: 'jf-gch',
             label: '① 渐进沟道积分式',
             latex: 'I_D = G_0\\!\\left[V_{DS} - \\frac{2}{3}\\frac{(V_{bi}-V_{GS}+V_{DS})^{3/2}-(V_{bi}-V_{GS})^{3/2}}{V_P^{1/2}}\\right]',
-            note: '沿沟道从源到漏对楔形剩余通道厚度积分得到的完整 I_D-V_DS 曲线。',
+            note: '对称双栅 JFET（全厚 2a，G₀ = 2qμ_n N_D Z a / L，系数 2）沿楔形沟道积分得到完整 I_D-V_DS 曲线。',
             evalLive: (s) => `I_D = ${s.fet?.Id_mA.toFixed(2) ?? '—'} mA`,
           },
           {
@@ -909,7 +909,7 @@ export const LAW_GRAPHS: Record<StageId, StageLawGraph> = {
             label: '① 渐进沟道积分式',
             latex: 'I_D = G_0\\!\\left[V_{DS} - \\frac{2}{3}\\frac{(V_{bi}-V_{GS}+V_{DS})^{3/2}-(V_{bi}-V_{GS})^{3/2}}{V_P^{1/2}}\\right]',
             evalLive: (s) => `I_D = ${s.fet?.Id_mA.toFixed(2) ?? '—'} mA`,
-            note: '与 JFET 共用完全相同的渐进沟道积分表达式。',
+            note: '单顶栅 MESFET（无下栅，G₀ = qμ_n N_D Z a / L，电导系数为双栅 JFET 的一半）。',
           },
           {
             id: 'idm-sat',

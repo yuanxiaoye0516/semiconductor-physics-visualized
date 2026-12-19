@@ -53,10 +53,10 @@ export const STAGES: StageConfig[] = [
       { targetStage: 'doping', actionLabel: '+ 掺入磷或硼原子（$0.045\\text{ eV}$ 跳板）', physicsWhy: '用浅能级杂质把室温载流子浓度精准调高十几个数量级' },
     ],
     milestones: [
-      { t: 0.12, shortLabel: '0K满键与递补', narrative: '接近 $0\\text{ K}$ 时价电子配死成共价键（绝缘体）；升温震断一根键后，邻近电子反向递补等价于 $+q$ 空穴移动' },
-      { t: 0.38, shortLabel: '间距裂出能带', narrative: '拖动「原子间距 $r/r_0$」拉近孤立硅原子：轨道交叠裂出全满价带 $E_v$、禁带 $E_g$ 与全空导带 $E_c$（曲率定义 $m^*$）' },
-      { t: 0.66, shortLabel: '座位×概率', narrative: '算人数靠「态密度 $g(E)$ × 占据概率 $f(E)$」：电子挤在导带底薄层，积分折算成有效态密度 $N_c, N_v$' },
-      { t: 0.94, shortLabel: '本征规律', narrative: '纯硅里电子空穴成对出现（$n_0 = p_0$），乘积开根号才除出分母上的 2：$n_i = \\sqrt{N_c N_v}\\,e^{-E_g/(2k_B T)}$' },
+      { t: 0.12, shortLabel: '0K满键与递补', narrative: '为什么纯硅低温几乎不导电？满价带里所有电子速度成对抵消（$\\sum v(k)=0$）；局部共价键断裂留空位后，邻近电子递补等价于 $+q$ 空穴运动' },
+      { t: 0.38, shortLabel: '间距裂出能带', narrative: '概念示意：拖动「原子间距 $r/r_0$」拉近孤立硅原子，轨道交叠裂出价带 $E_v$、禁带 $E_g$ 与导带 $E_c$（硅为间接带隙，光跃迁需声子满足动量守恒）' },
+      { t: 0.66, shortLabel: '座位×概率', narrative: '先画态密度 $g_c(E)$ 与费米占据 $f(E)$ 的乘积 $g_c(E)f(E)$，再按玻尔兹曼尾部积分折算出导带底等效态密度 $N_c$ 与价带顶 $N_v$（区别于 $n_0, p_0$ 本身）' },
+      { t: 0.94, shortLabel: '本征规律', narrative: '纯硅里电子空穴成对激发（$n_0 = p_0 = n_i$），把 $n_0 p_0 = N_c N_v e^{-E_g/k_BT}$ 开根号才出现分母上的 2：$n_i = \\sqrt{N_c N_v}\\,e^{-E_g/(2k_BT)}$' },
     ],
     defaults: { T: 300, atomSpacing: 1.0, Nd: 0, Na: 0, dopingType: 'intrinsic' },
     morph: {
@@ -149,12 +149,12 @@ export const STAGES: StageConfig[] = [
       { targetStage: 'pn', actionLabel: '⇄ 把 P 块和 N 块推到一起成 PN 结', physicsWhy: '看看扩散与内建电场怎么在同一块硅里打平手' },
     ],
     milestones: [
-      { t: 0.14, shortLabel: '看随机碰撞', narrative: '左多右少的电子只是各自瞎跑碰撞，但向右撞过探针截面的数目天然多于向左！' },
-      { t: 0.38, shortLabel: '分区数人数', narrative: '把晶体切成 12 段数出每段电子个数，直接在硅块上方升起一排高矮不一的直方柱' },
-      { t: 0.62, shortLabel: '画曲线看坡度', narrative: '把柱顶平滑连成浓度曲线 $n(x)$；探针处的切线坡度，就是浓度梯度 $\\mathrm{d}n/\\mathrm{d}x$' },
-      { t: 0.92, shortLabel: '长出扩散公式', narrative: '向稀处净流入粒子流 $S_n$，再乘电子负电 $(-q)$ 反转方向，即扩散电流 $J_{n,\\text{扩散}} = (-q)S_n$' },
+      { t: 0.14, shortLabel: '看随机碰撞', narrative: '先撤掉外场（$\\mathcal{E}=0$）：左多右少的电子只是各自做随机热游走，但真实统计穿过探针截面的数目，左边天然多于右边' },
+      { t: 0.38, shortLabel: '分区数人数', narrative: '对真实游走电子按 12 个等宽空间区间实时分箱计数，直接升起高矮不一的直方柱（随时间显现真实涨落）' },
+      { t: 0.62, shortLabel: '画曲线看坡度', narrative: '把分箱柱平滑逼近浓度曲线 $n(x)$；探针处局部斜率就是浓度梯度 $\\mathrm{d}n/\\mathrm{d}x$' },
+      { t: 0.92, shortLabel: '长出扩散公式', narrative: '一维随机游走导出菲克定律 $S_n=-D_n\\frac{\\mathrm{d}n}{\\mathrm{d}x}$，再乘电子负电 $(-q)$ 得 $J_{n,\\text{扩散}}=+qD_n\\frac{\\mathrm{d}n}{\\mathrm{d}x}$（正号系数不代表实际电流总向右）' },
     ],
-    defaults: { T: 300, Nd: 1e16, Eext: 120, gradStrength: 0.8, equilibriumBalance: false },
+    defaults: { T: 300, Nd: 1e16, Eext: 0, gradStrength: 0.8, equilibriumBalance: false, transportMode: 'pure-diffusion' },
     morph: {
       leftKind: 'n',
       midKind: 'n',
@@ -186,7 +186,7 @@ export const STAGES: StageConfig[] = [
       { t: 0.64, shortLabel: '准费米分裂', narrative: '非平衡下拆出 $E_{Fn}$ 与 $E_{Fp}$，满足 $np = n_i^2 e^{(E_{Fn}-E_{Fp})/k_BT}$；直接/SRH/俄歇共同决定复合' },
       { t: 0.94, shortLabel: '连续性与 $L_n$', narrative: '稳态无漂移且内部无额外产生时，连续性方程退化为 $D_n\\frac{\\mathrm{d}^2\\Delta n}{\\mathrm{d}x^2}=\\frac{\\Delta n}{\\tau_n}$，厚样品得 $L_n = \\sqrt{D_n\\tau_n}$' },
     ],
-    defaults: { T: 300, Nd: 1e16, lightFlux: 0.78, tauN_us: 1.0 },
+    defaults: { T: 300, Nd: 1e16, lightFlux: 0.78, tauN_us: 1.0, recombMode: 'transient', recombMaterial: 'n', recombModel: 'constant-tau', recombTime_us: 1.2 },
     morph: {
       leftKind: 'n',
       midKind: 'n',
@@ -220,7 +220,7 @@ export const STAGES: StageConfig[] = [
       { t: 0.64, shortLabel: '③ 积出电势 ψ', narrative: '中层沿电场再做逆向积分，画出平滑上升的静电势曲线 $\\psi(x)$' },
       { t: 0.88, shortLabel: '④ 翻成能带山坡', narrative: '电子带负电，把 $\\psi(x)$ 乘 $(-q)$ 上下翻转，正是底层导带 $E_c$ 与价带 $E_v$ 弯曲的势垒！' },
     ],
-    defaults: { T: 300, Na: 5e15, Nd: 2e16, Vbias: 0, Wp_um: 45, Wn_um: 45 },
+    defaults: { T: 300, Na: 5e15, Nd: 2e16, Vbias: 0, Wp_um: 45, Wn_um: 45, pnIncludeRG: false },
     morph: {
       leftKind: 'p',
       midKind: 'none',
@@ -247,10 +247,10 @@ export const STAGES: StageConfig[] = [
       { targetStage: 'mosfet', actionLabel: '⇄ 改顶部绝缘电场 ➔ MOSFET', physicsWhy: '不靠中间层，改从表面隔空拉出导电电子层' },
     ],
     milestones: [
-      { t: 0.16, shortLabel: '右侧贴合', narrative: '右边多出一个反偏的集电结，就像在薄 P 区旁挖了一道深谷，专门收集过来的电子' },
-      { t: 0.42, shortLabel: '基区直线坡', narrative: '当中间基区厚度 $W_B \\ll L_n$，电子来不及和空穴复合，浓度像直斜坡一样顺着送去右边' },
-      { t: 0.70, shortLabel: '宽基区失效', narrative: '拖宽 $W_B$ 试试：一旦超过 $L_n$，电子全在半路复合消失，放大作用立刻垮掉' },
-      { t: 0.94, shortLabel: '放大倍数 β', narrative: '途中少量损耗叫基极电流 $I_B$，直达右边的洪流叫 $I_C$，二者之比 $\\beta \\approx 2L_n^2 / W_B^2$' },
+      { t: 0.16, shortLabel: '先 N⁺|P 再接 N', narrative: '先形成不对称 $\\mathrm{N}^+|\\mathrm{P}$ 发射结，再在右侧接上反偏 N 集电区成 $\\mathrm{N}^+|\\mathrm{P}|\\mathrm{N}$；集电结像深谷一样接收穿过基区的电子' },
+      { t: 0.42, shortLabel: '有效基区坡度', narrative: '扣除两侧耗尽层后的有效中性基区宽度为 $W_{B,\\text{eff}}$；当 $W_{B,\\text{eff}} \\ll L_n$ 时少子分布接近直线坡，电子输运效率 $\\alpha_T = \\operatorname{sech}(W_{B,\\text{eff}}/L_n) \\approx 1$' },
+      { t: 0.70, shortLabel: '连续衰减而非归零', narrative: '拖宽 $W_B$ 试试：基区输运是连续下降的，即使 $W_{B,\\text{eff}} = L_n$ 仍有 $\\operatorname{sech}(1) \\approx 64.8\\%$ 的电子抵达集电区' },
+      { t: 0.94, shortLabel: '增益与能量来源', narrative: '基极小电流 $I_B$ 控制大电流 $I_C$（$I_E=I_C+I_B,\\;\\beta=\\alpha/(1-\\alpha)$）；记住放大所需能量来自外部直流电源 $V_{CE}$，而非晶体管凭空产生' },
     ],
     defaults: { T: 300, Na: 1e17, Nd: 2e16, Vbe: 0.68, Vce: 2.5, Wb_um: 0.9 },
     morph: {
@@ -281,8 +281,8 @@ export const STAGES: StageConfig[] = [
     milestones: [
       { t: 0.16, shortLabel: '对齐前高低不同', narrative: '推拢前，金属功函数 $\\phi_m$ 决定了金属和右边 N 硅各自的费米能级有多大落差' },
       { t: 0.44, shortLabel: '长出单边势垒', narrative: '贴合对齐 $E_F$ 后，仅硅一侧退让出耗尽层，形成肖特基门槛 $\\phi_{Bn}$' },
-      { t: 0.72, shortLabel: '重掺杂直接隧穿', narrative: '把 $N_D$ 拖高超过 $5\\times 10^{18}$：山坡变得极窄极薄，电子直接“穿墙”通过，变成欧姆电极！' },
-      { t: 0.94, shortLabel: '势垒高度公式', narrative: '电子翻山门槛 $\\phi_{Bn}$ 由金属功函数和硅的电子亲和能之差 $\\phi_m - \\chi_{\\mathrm{Si}}$ 决定' },
+      { t: 0.72, shortLabel: '隧穿与欧姆判据', narrative: '高掺杂使势垒变薄、隧穿特征能 $E_{00}/(k_BT)$ 升高；需结合势垒高度 $\\phi_{Bn}$ 与 $E_{00}/(k_BT)$ 共同判别是否进入场发射欧姆区（而非单看 $N_D$ 阈值）' },
+      { t: 0.94, shortLabel: '势垒互补与钉扎', narrative: '统一电势/能量单位下满足 $q\\phi_{Bn}+q\\phi_{Bp}=E_g$；调整钉扎系数 $S$ 可观察界面态如何让势垒不再敏感于 $\\phi_m$' },
     ],
     defaults: { T: 300, phiM: 4.85, pinningS: 1.0, Nd: 1e16, Vbias: 0 },
     morph: {
@@ -313,10 +313,10 @@ export const STAGES: StageConfig[] = [
     milestones: [
       { t: 0.16, shortLabel: '耗尽层挤压通道', narrative: '给顶部的 $\\mathrm{P}^+$ 栅加负电压，耗尽层向下扩张，下方电子通道随之变窄' },
       { t: 0.44, shortLabel: '漏极一端先夹断', narrative: '拖高漏压 $V_{DS}$：右侧反偏最严重，耗尽层斜压成楔形并在右端率先碰底夹断' },
-      { t: 0.72, shortLabel: '电流饱和平台', narrative: '一旦在右侧夹断，多加的电压都落在高场区，通道电压降锁死，电流保持平稳' },
-      { t: 0.94, shortLabel: '夹断电压公式', narrative: '耗尽层恰好堵死厚度 $a$ 通道所需的总压降：$V_P = q N_D a^2 / (2\\varepsilon_s)$' },
+      { t: 0.72, shortLabel: '夹断≠截止', narrative: '漏端夹断（$V_{DS} \\ge V_{DS,\\text{sat}}$）时高场区仍把电子高速扫进漏极，电流维持饱和；只有 $V_{GS} \\le V_{GS(\\text{off})}$ 整个沟道关闭才叫截止' },
+      { t: 0.94, shortLabel: '双栅系数与三电压', narrative: '对称双栅 JFET（全厚 $2a$，电导系数 $2$）内夹断电势 $V_{P0}=qN_Da^2/(2\\varepsilon_s)$，截止栅压 $V_{GS(\\text{off})}=V_D-V_{P0}$，饱和漏压 $V_{DS,\\text{sat}}=V_{GS}-V_{GS(\\text{off})}$' },
     ],
-    defaults: { T: 300, Nd: 2e16, Vgs: -0.8, Vds: 2.2 },
+    defaults: { T: 300, Nd: 2e16, fetA_um: 0.5, Vgs: -0.8, Vds: 2.2 },
     morph: {
       leftKind: 'n',
       midKind: 'n',
@@ -346,9 +346,9 @@ export const STAGES: StageConfig[] = [
       { t: 0.18, shortLabel: '金属压出耗尽层', narrative: '金属闸门和 N 沟道一接触就产生单边耗尽层，电子多子主导，没有慢腾腾的少子堆叠' },
       { t: 0.48, shortLabel: '同一套楔形夹断', narrative: '调节金属功函数 $\\phi_m$ 或漏压 $V_{DS}$，耗尽楔形规律与 JFET 如出一辙' },
       { t: 0.78, shortLabel: '达到饱和平台', narrative: '夹断点电位被锁住后，流向漏极的电流趋于平稳' },
-      { t: 0.94, shortLabel: '仅换门槛常数', narrative: '内建势垒换成肖特基高度 $\\phi_{Bn}$ 对应的势差，其余夹断规律全部通用' },
+      { t: 0.94, shortLabel: '单栅减半与常开/常关', narrative: '单顶栅 MESFET（无下栅，电流系数为 JFET 一半）：调节 $\\phi_m$、$N_D$ 或沟道厚度 $a$ 可直接切换常开耗尽型（$V_{P0}>V_D$）与常关增强型（$V_{P0}<V_D$）' },
     ],
-    defaults: { T: 300, Nd: 2e16, phiM: 4.95, Vgs: -0.6, Vds: 2.4 },
+    defaults: { T: 300, Nd: 2e16, fetA_um: 0.5, phiM: 4.95, Vgs: -0.6, Vds: 2.4 },
     morph: {
       leftKind: 'n',
       midKind: 'n',
@@ -376,8 +376,8 @@ export const STAGES: StageConfig[] = [
     milestones: [
       { t: 0.16, shortLabel: '绝缘层放电场', narrative: '透明石英 $\\mathrm{SiO_2}$ 就像一道绝缘墙：载流子过不去，电场箭头却可以笔直穿透到硅表面' },
       { t: 0.42, shortLabel: '空穴退让下弯', narrative: '给金属栅极加正压 $V_G$，P 硅表面空穴被推走，留下耗尽层，表面能带向下弯 $\\psi_s$' },
-      { t: 0.70, shortLabel: '表面反客为主', narrative: '当表面弯曲达到 $2\\psi_B$，表面自由电子比体内空穴还要多——这层薄片就是反型层！' },
-      { t: 0.94, shortLabel: '开启电压 $V_T$', narrative: '让表面恰好出现强反型层所需的最小栅压，就叫做阈值电压 $V_T$' },
+      { t: 0.70, shortLabel: '表面反客为主', narrative: '当表面电势升至 $\\psi_s = 2\\psi_B$ 时表面电子恰好等于体内空穴（$n_s = p_0$）；孤立 MOS 靠耗尽层热产生提供少子，故高频 C-V 无法跟随而保持在 $C_{\\min}$' },
+      { t: 0.94, shortLabel: '开启电压 $V_T$', narrative: '理想 $\\mathrm{SiO_2}$ 不传导直流电；让表面达到强反型起点的栅压定义为阈值电压 $V_T$（注意区分热电压 $V_{\\mathrm{th}}$）' },
     ],
     defaults: { T: 300, Na: 1e16, tox_nm: 12, phiM: 4.65, Qox_1e10: 5, Vg: 2.2 },
     morph: {
@@ -410,9 +410,9 @@ export const STAGES: StageConfig[] = [
       { t: 0.16, shortLabel: '关闭阻断', narrative: '当 $V_{GS} < V_T$，左右两块 $\\mathrm{N}^+$ 中间隔着一堵 P 型势垒，电子无法流过' },
       { t: 0.42, shortLabel: '搭起电子桥', narrative: '只要 $V_{GS} > V_T$，$\\mathrm{SiO_2}$ 下方被吸出一整片琥珀色自由电子反型层，接通源漏！' },
       { t: 0.70, shortLabel: '梯形变窄', narrative: '拖高漏压 $V_{DS}$，右端电位高削弱栅压吸引，反型层呈梯形向右变尖直至夹断' },
-      { t: 0.94, shortLabel: '梯形算电流', narrative: '整条梯形反型电荷的面积，直接写出：$I_D = \\frac{W\\mu_n C_{\\mathrm{ox}}}{L}\\big[(V_{GS}-V_T)V_{DS}-\\tfrac{1}{2}V_{DS}^2\\big]$' },
+      { t: 0.94, shortLabel: '按电位 V 做积分', narrative: '沟道电位 $V(x)$ 随 $x$ 非线性变化，但 $|Q_n(V)|$ 随 $V$ 严格线性！改对 $V$ 积分即得梯形面积：$I_D=\\frac{W\\mu_{\\mathrm{eff}}C_{\\mathrm{ox}}}{L}\\big[(V_{GS}-V_T)V_{DS}-\\frac{1}{2}V_{DS}^2\\big]$' },
     ],
-    defaults: { T: 300, Na: 1e16, tox_nm: 12, phiM: 4.65, Vgs: 2.8, Vds: 2.2 },
+    defaults: { T: 300, Na: 1e16, tox_nm: 12, phiM: 4.65, Qox_1e10: 5, Vgs: 2.8, Vds: 2.2 },
     morph: {
       leftKind: 'n+',
       midKind: 'p',

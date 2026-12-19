@@ -1,4 +1,4 @@
-import type { AppState, StageId } from '../state/types';
+import type { AppState, ModelBadge, StageId } from '../state/types';
 import { thermalVoltage } from './constants';
 import { solveBJT, type BJTResult } from './bjt';
 import { solveJfetMesfet, type JfetMesfetResult } from './jfetMesfet';
@@ -6,6 +6,7 @@ import { solveMOS, type MosResult } from './mos';
 import { solveMOSFET, type MosfetResult } from './mosfet';
 import { solveMSContact, type MSContactResult } from './msContact';
 import { solvePNJunction, type PNJunctionResult } from './pnJunction';
+import { solveRecombination, type RecombinationResult } from './recombination';
 import { solveSolarCell, type SolarCellResult } from './solarCell';
 import {
   computeDosFermiProfile,
@@ -80,7 +81,7 @@ export interface PhysicsSnapshot {
   dosFermi: DosFermiProfile;
   tempCurve: TempRegimePoint[];
   photo: { lampOn: boolean; deltaN_cm3: number; JL_mAcm2: number };
-  recomb: {
+  recomb: RecombinationResult & {
     g_cm3s: number;
     deltaN_steady: number;
     deltaEf_eV: number;
@@ -99,6 +100,7 @@ export interface PhysicsSnapshot {
   spatial: SpatialSlice;
   probe: ProbeLocalPhysics;
   contact: ContactTransitionState;
+  badges: ModelBadge[];
 }
 
 function interpolateArray(arr: number[], uGrid: number[], uTarget: number): number {
@@ -184,7 +186,22 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
   const dosFermi = computeDosFermiProfile(eq.efRelEi, params.T);
   const tempCurve = computeTempRegimeCurve(effectiveNd, effectiveNa);
   const driftE = stage === 'drift' ? params.Eext : 0;
-  const photoDeltaN = state.lampOn ? 2.5e14 * Math.max(0.2, params.tauN_us) : 0;
+
+  // Single unified Stage V recombination solver (eliminates the 3 conflicting deltaN values!)
+  const recombSolver = solveRecombination({
+    Nd: params.Nd,
+    Na: params.Na,
+    T: params.T,
+    lampOn: state.lampOn,
+    lightFlux: params.lightFlux,
+    tau_us: params.tauN_us,
+    mode: params.recombMode ?? 'transient',
+    material: params.recombMaterial ?? 'n',
+    model: params.recombModel ?? 'constant-tau',
+    time_us: params.recombTime_us ?? 1.5,
+  });
+
+  const photoDeltaN = state.lampOn ? recombSolver.deltaC_live : 0;
   const photoJL_mAcm2 = state.lampOn ? 4.8 : 0;
   const drift = solveDriftScattering(
     effectiveNd,
@@ -194,15 +211,22 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
     eq.n0 + photoDeltaN,
     eq.p0 + photoDeltaN
   );
+
+  // Stage IV mode logic: Mode A pure-diffusion forces Eext = 0, eq = false;
+  // Mode B competition uses Eext != 0, eq = false;
+  // Mode C equilibrium uses equilibriumBalance = true (automatically invalidated if lampOn!).
+  const tMode = params.transportMode ?? (params.equilibriumBalance ? 'equilibrium' : params.Eext !== 0 ? 'competition' : 'pure-diffusion');
+  const transportE = stage === 'transport' ? (tMode === 'pure-diffusion' ? 0 : params.Eext) : 0;
+  const transportEqBal = stage === 'transport' ? tMode === 'equilibrium' : false;
   const transport = solveTransport({
-    Nd: stage === 'recombination' ? params.Nd : effectiveNd,
-    Na: stage === 'recombination' ? 0 : effectiveNa,
+    Nd: stage === 'recombination' ? recombSolver.eq.Nd : effectiveNd,
+    Na: stage === 'recombination' ? recombSolver.eq.Na : effectiveNa,
     T: params.T,
-    Eext: stage === 'transport' ? params.Eext : 0,
+    Eext: transportE,
     gradStrength: stage === 'transport' ? params.gradStrength : 0,
-    lightFlux: stage === 'recombination' ? (state.lampOn ? Math.max(0.15, params.lightFlux) : 0) : 0,
+    lightFlux: 0,
     tauN_us: params.tauN_us,
-    equilibriumBalance: stage === 'transport' ? params.equilibriumBalance : false,
+    equilibriumBalance: transportEqBal,
     uniformPhotoDeltaN: stage === 'transport' && state.lampOn ? photoDeltaN : 0,
   });
 
@@ -303,7 +327,7 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       vn_cms: vnArr,
       vp_cms: vpArr,
     };
-  } else if (stage === 'transport' || stage === 'recombination') {
+  } else if (stage === 'transport') {
     spatial = {
       u: transport.u,
       x_cm: transport.xUm.map((x) => x * 1e-4),
@@ -328,8 +352,66 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       vn_cms: transport.vn_cms,
       vp_cms: transport.vp_cms,
     };
+  } else if (stage === 'recombination') {
+    const N = recombSolver.u.length;
+    const xCm = recombSolver.xUm.map((x) => x * 1e-4);
+    const dx = Math.max(1e-7, (recombSolver.xMax_um * 1e-4) / Math.max(1, N - 1));
+    const dnDxArr: number[] = [];
+    const snArr: number[] = [];
+    const spArr: number[] = [];
+    const jnDiffArr: number[] = [];
+    const jpDiffArr: number[] = [];
+    const zeros = new Array(N).fill(0);
+    for (let i = 0; i < N; i++) {
+      const dndx =
+        i === 0
+          ? (recombSolver.n_cm3[1] - recombSolver.n_cm3[0]) / dx
+          : i === N - 1
+            ? (recombSolver.n_cm3[N - 1] - recombSolver.n_cm3[N - 2]) / dx
+            : (recombSolver.n_cm3[i + 1] - recombSolver.n_cm3[i - 1]) / (2 * dx);
+      dnDxArr.push(dndx);
+      const sn = -recombSolver.Dn_cm2s * dndx;
+      const sp = -recombSolver.Dp_cm2s * dndx;
+      snArr.push(sn);
+      spArr.push(sp);
+      jnDiffArr.push(-1.602176634e-19 * sn);
+      jpDiffArr.push(1.602176634e-19 * sp);
+    }
+    spatial = {
+      u: recombSolver.u,
+      x_cm: xCm,
+      rho_Ccm3: zeros,
+      Efield_Vcm: zeros,
+      psi_V: zeros,
+      ec_eV: new Array(N).fill(recombSolver.eq.ec_eV),
+      ev_eV: new Array(N).fill(recombSolver.eq.ev_eV),
+      ei_eV: new Array(N).fill(recombSolver.eq.ei_eV),
+      efn_eV: recombSolver.efn_eV,
+      efp_eV: recombSolver.efp_eV,
+      n_cm3: recombSolver.n_cm3,
+      p_cm3: recombSolver.p_cm3,
+      dnDx: dnDxArr,
+      Sn: snArr,
+      Sp: spArr,
+      JnDiff: jnDiffArr,
+      JpDiff: jpDiffArr,
+      JnDrift: zeros,
+      JpDrift: zeros,
+      Jtotal: jnDiffArr.map((v, idx) => v + jpDiffArr[idx]),
+      vn_cms: zeros,
+      vp_cms: zeros,
+    };
   } else if (stage === 'pn') {
-    pn = solvePNJunction(params.Na, params.Nd, params.T, params.Vbias, 141, params.Wp_um, params.Wn_um);
+    pn = solvePNJunction(
+      params.Na,
+      params.Nd,
+      params.T,
+      params.Vbias,
+      141,
+      params.Wp_um,
+      params.Wn_um,
+      Boolean(params.pnIncludeRG)
+    );
     spatial = pn;
   } else if (stage === 'solar') {
     const flux = state.lampOn ? Math.max(0.05, params.lightFlux) : 0;
@@ -337,19 +419,21 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
     pn = solar.pn;
     spatial = pn;
   } else if (stage === 'bjt') {
-    // 0..0.45: right N collector docks across air gap onto wide P region (14 um);
-    // 0.45..1: collector reverse bias activates & P-base squeezes thin to params.Wb_um
-    collectorGapNorm = g < 0.45 ? 1 - g / 0.45 : 0;
-    const squeezeP = g <= 0.45 ? 0 : (g - 0.45) / 0.55;
+    // 3-beat geometric growth order:
+    //  0..0.25: establish asymmetric N+|P emitter-base junction
+    //  0.25..0.60: dock right N collector across air gap -> N+|P|N
+    //  0.60..1.00: activate collector reverse bias & thin P-base W_B
+    collectorGapNorm = g < 0.25 ? 1.0 : g < 0.60 ? 1 - (g - 0.25) / 0.35 : 0;
+    const squeezeP = g <= 0.60 ? 0 : (g - 0.60) / 0.40;
     const effWb = 14.0 * (1 - squeezeP) + params.Wb_um * squeezeP;
-    const effVce = g < 0.45 ? 0.08 : 0.08 + (params.Vce - 0.08) * Math.min(1, squeezeP * 1.25);
+    const effVce = g < 0.60 ? 0.08 : 0.08 + (params.Vce - 0.08) * Math.min(1, squeezeP * 1.25);
     bjt = solveBJT(1e19, params.Na, Math.min(params.Nd, 2e16), effWb, params.Vbe, effVce, params.T);
     spatial = bjt;
   } else if (stage === 'ms') {
     ms = solveMSContact(params.phiM, params.Nd, params.T, params.Vbias, 141, params.pinningS);
     spatial = ms;
   } else if (stage === 'jfet' || stage === 'mesfet') {
-    fet = solveJfetMesfet(stage, params.Nd, 0.5, params.Vgs, params.Vds, params.T, params.phiM);
+    fet = solveJfetMesfet(stage, params.Nd, params.fetA_um ?? 0.5, params.Vgs, params.Vds, params.T, params.phiM);
     // Build longitudinal channel potential / uncovered donor space-charge / carrier slice
     const N = fet.u.length;
     const ec: number[] = [];
@@ -399,7 +483,7 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
     const drainRamp = g <= 0.5 ? 0 : (g - 0.5) / 0.5;
     const effVds = params.Vds * drainRamp;
     mos = solveMOS(params.Na, params.tox_nm, params.Vgs, params.T, params.phiM, 81, params.Qox_1e10);
-    mosfet = solveMOSFET(params.Na, params.tox_nm, params.Vgs, effVds, params.T, params.phiM, 161);
+    mosfet = solveMOSFET(params.Na, params.tox_nm, params.Vgs, effVds, params.T, params.phiM, 161, params.Qox_1e10);
     // Longitudinal source -> channel -> drain spatial slice
     const N = mosfet.u.length;
     const ec: number[] = [];
@@ -476,7 +560,8 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       pn.Vd,
       eqP.Eg,
       eqN.ecRelEf,
-      eqP.efRelEv
+      eqP.efRelEv,
+      eqP.ei_eV
     );
     spatial = tr.spatial;
     contact = tr.contact;
@@ -489,7 +574,8 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       ms.Vd,
       eqN.Eg,
       eqN.ecRelEf,
-      0
+      0,
+      eqN.ei_eV
     );
     spatial = tr.spatial;
     contact = tr.contact;
@@ -498,7 +584,7 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
   // Diegetic Lamp Photogeneration: hν > Eg illuminates semiconductor, generates excess e-h pairs,
   // splits quasi-Fermi levels E_Fn / E_Fp, and shifts PN/MS J-V curve down by -J_L (4th quadrant photovoltaic effect!).
   // Stages drift / transport / recombination already incorporate photoDeltaN self-consistently in their solver inputs.
-  if (state.lampOn && stage !== 'recombination' && stage !== 'drift' && stage !== 'transport') {
+  if (state.lampOn && stage !== 'recombination' && stage !== 'drift' && stage !== 'transport' && stage !== 'solar') {
     const nextN = [...spatial.n_cm3];
     const nextP = [...spatial.p_cm3];
     const nextEfn = [...spatial.efn_eV];
@@ -526,7 +612,7 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       pn = {
         ...pn,
         J_mAcm2: pn.J_mAcm2 - photoJL_mAcm2,
-        ivSweep: pn.ivSweep.map((pt) => ({ V: pt.V, J_mAcm2: pt.J_mAcm2 - photoJL_mAcm2 })),
+        ivSweep: pn.ivSweep.map((pt) => ({ ...pt, J_mAcm2: pt.J_mAcm2 - photoJL_mAcm2 })),
       };
     }
     if (ms && contact.gapNorm <= 0.001) {
@@ -706,19 +792,128 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
     vp_cms,
   };
 
-  const tauS_rc = Math.max(0.05, params.tauN_us) * 1e-6;
-  const g_cm3s = state.lampOn ? Math.max(0.05, params.lightFlux) * 1.5e20 : 0;
-  const deltaN_steady = g_cm3s * tauS_rc;
-  const nTotRc = eq.n0 + deltaN_steady;
-  const pTotRc = eq.p0 + deltaN_steady;
-  const deltaEf_eV =
-    deltaN_steady > 0
-      ? Math.max(0, Vt * Math.log(Math.max(1, (nTotRc * pTotRc) / Math.max(1, eq.ni * eq.ni))))
-      : 0;
-  const npExcess = Math.max(0, nTotRc * pTotRc - eq.ni * eq.ni);
-  const U_direct = 2e-15 * npExcess;
-  const U_srh = npExcess / Math.max(1e-12, tauS_rc * (nTotRc + pTotRc + 2 * eq.ni));
-  const U_auger = (2.8e-31 * nTotRc + 9.9e-32 * pTotRc) * npExcess;
+  // Build unified model-fidelity & scaling badges for this snapshot
+  const badges: ModelBadge[] = [];
+  if (stage === 'lattice') {
+    badges.push({
+      kind: atomSpacing > 1.01 ? 'schematic' : 'analytical',
+      label: atomSpacing > 1.01 ? '概念示意 · r/r₀ 能带分裂' : '定量解析 · Varshni & E_g(T)',
+      detail:
+        atomSpacing > 1.01
+          ? '拉伸晶格间距时的带隙收缩为紧束缚概念示意；定量 n_i(T) 始终基于平衡晶格 r = r₀'
+          : '采用硅间接带隙 Varshni 模型与 N_C, N_V ∝ T^(3/2)；光跃迁需声子满足动量守恒',
+    });
+  } else if (stage === 'doping') {
+    badges.push({
+      kind: 'analytical',
+      label: '定量解析 · 部分电离自洽解',
+      detail: '二分求根联立电中性与孤立浅杂质电离统计（g_D=2, g_A=4）',
+    });
+    if (eq.isDegenerate) {
+      badges.push({
+        kind: 'out-of-range',
+        label: '超出非简并适用范围',
+        detail: `E_F 距能带边仅 ${eq.degeneracyMargin_kT.toFixed(2)} k_BT (< 3 k_BT)，玻尔兹曼近似失效，需费米-狄拉克积分 F_{1/2}`,
+      });
+    }
+  } else if (stage === 'drift') {
+    badges.push({
+      kind: 'approximation',
+      label: '近似模型 · 马西森 + 经验饱和',
+      detail: '声子 T^(-2.25) 与离化杂质散射按马西森规则合成，强场使用经验速度饱和式',
+    });
+  } else if (stage === 'transport') {
+    badges.push({
+      kind: transport.selfConsistentEquilibrium ? 'analytical' : 'approximation',
+      label: transport.illuminatedNonEquilibrium
+        ? '非平衡光照态（平衡已打破）'
+        : transport.selfConsistentEquilibrium
+          ? '定量解析 · 热平衡 J_n=0'
+          : '随机游走与连续扩散模型',
+      detail: transport.illuminatedNonEquilibrium
+        ? '光照产生过剩载流子使 np > n_i²，准费米能级分裂，不再满足热平衡净电流为零'
+        : '粒子穿越计数与 12 柱分箱来自真实随机游走轨迹，零人为偏置',
+    });
+  } else if (stage === 'recombination') {
+    badges.push({
+      kind: recombSolver.model === 'constant-tau' ? 'approximation' : 'analytical',
+      label:
+        recombSolver.model === 'constant-tau'
+          ? '教学近似 · 恒定有效寿命 τ'
+          : '自洽耦合 · U_d+U_SRH+U_A',
+      detail: recombSolver.isLowInjection
+        ? '当前为小注入区间（Δc ≤ 10% 多子浓度）'
+        : '已进入大注入区间：有效寿命与准费米分裂受多子调制',
+    });
+  } else if (stage === 'pn') {
+    if (contact.isQuasiStaticSchematic) {
+      badges.push({
+        kind: 'schematic',
+        label: '成结准静态插值示意',
+        detail: '接近与平衡成结过程采用准静态插值示意，非瞬态自洽泊松数值解',
+      });
+    } else {
+      badges.push({
+        kind: 'analytical',
+        label: pn?.includeRG ? '定量解析 · 肖克利+势垒RG' : '定量解析 · 有限基区肖克利',
+        detail: '使用精确有限基区 sinh/coth 解，I-V 曲线逐点重算 W(V)',
+      });
+    }
+    if (pn && !pn.depletionApproxValid) {
+      badges.push({
+        kind: 'out-of-range',
+        label: '超出耗尽/小注入近似',
+        detail: '偏压接近内建电势或少子注入超多子 10%，根式 W(V) 仅作参考',
+      });
+    }
+  } else if (stage === 'bjt') {
+    badges.push({
+      kind: 'analytical',
+      label: '有限基区 Ebers-Moll 模型',
+      detail: '严格满足 I_E = I_C + I_B，工作点落在实时 I_B 对应曲线上',
+    });
+    if (bjt?.highInjection) {
+      badges.push({
+        kind: 'out-of-range',
+        label: '接近大注入边界',
+        detail: '基区注入少子超多子 10%，理想低注入指数规律开始偏离',
+      });
+    }
+  } else if (stage === 'ms') {
+    badges.push({
+      kind: contact.isQuasiStaticSchematic ? 'schematic' : 'approximation',
+      label: contact.isQuasiStaticSchematic
+        ? '成结准静态插值示意'
+        : `巴丁钉扎 + ${ms?.transportMechanism ?? 'TE'} 输运`,
+      detail: '满足 qφ_Bn + qφ_Bp = E_g；按 E_00/k_BT 与势垒共同判别整流/隧穿',
+    });
+  } else if (stage === 'jfet' || stage === 'mesfet') {
+    badges.push({
+      kind: 'approximation',
+      label: stage === 'jfet' ? '渐变沟道 · 对称双栅 (×2)' : '渐变沟道 · 单顶栅 (×1)',
+      detail: '明确区分内夹断电势 V_P0、截止栅压 V_GS(off) 与饱和漏压 V_DS,sat',
+    });
+  } else if (stage === 'mos') {
+    badges.push({
+      kind: 'analytical',
+      label: '一维泊松-玻尔兹曼 RK4 积分',
+      detail: '严格满足 E=-dψ/dy、dE/dy=ρ/ε 与界面电位移连续 ε_oxE_ox = ε_sE_s',
+    });
+  } else if (stage === 'mosfet') {
+    badges.push({
+      kind: 'approximation',
+      label: '全区域 C¹ 渐变沟道积分',
+      detail: '无截断 softplus 连续衔接亚阈值/线性/饱和，与第⑪幕共享 V_FB 与 V_T',
+    });
+  } else if (stage === 'solar') {
+    badges.push({
+      kind: solar?.isOutOfValidity ? 'out-of-range' : 'analytical',
+      label: solar?.isOutOfValidity ? '⚠ 超出理想光伏模型范围' : '理想单二极管光伏解析解',
+      detail:
+        solar?.validityWarning ??
+        '精确对数域闭式求解 V_oc 与牛顿法求解 MPP，不人工截断 FF',
+    });
+  }
 
   return {
     stage,
@@ -729,7 +924,15 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
     dosFermi,
     tempCurve,
     photo: { lampOn: state.lampOn, deltaN_cm3: photoDeltaN, JL_mAcm2: solar ? solar.JL_mAcm2 : photoJL_mAcm2 },
-    recomb: { g_cm3s, deltaN_steady, deltaEf_eV, U_direct, U_srh, U_auger },
+    recomb: {
+      ...recombSolver,
+      g_cm3s: recombSolver.g_cm3s,
+      deltaN_steady: recombSolver.deltaC_steady,
+      deltaEf_eV: recombSolver.deltaEf_eV,
+      U_direct: recombSolver.U_direct,
+      U_srh: recombSolver.U_srh,
+      U_auger: recombSolver.U_auger,
+    },
     transport,
     pn,
     solar,
@@ -741,5 +944,6 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
     spatial,
     probe,
     contact,
+    badges,
   };
 }

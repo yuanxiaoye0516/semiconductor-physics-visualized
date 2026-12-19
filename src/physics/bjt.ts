@@ -5,16 +5,17 @@ export interface BJTResult {
   Vbe: number;
   Vce: number;
   Vcb: number;
-  Wb_um: number;
-  WbEff_um: number;
+  Wb_um: number; // geometric base width W_B0 (um)
+  WbEff_um: number; // effective neutral base width W_B,eff (um) after subtracting xpE & xpC
   Ln_um: number;
   gamma: number; // emitter injection efficiency
-  alphaT: number; // base transport factor
-  alpha: number; // common-base gain
-  beta: number; // common-emitter gain
+  alphaT: number; // base transport factor sech(Wb_eff / Ln)
+  alpha: number; // common-base gain gamma * alphaT (no arbitrary 0.998 cap!)
+  beta: number; // common-emitter gain alpha / (1 - alpha)
   Ic_mA: number;
   Ib_mA: number;
   Ie_mA: number;
+  highInjection: boolean;
   mode: 'active' | 'saturation' | 'cutoff' | 'reverse-active';
   u: number[];
   xUm: number[];
@@ -28,10 +29,39 @@ export interface BJTResult {
   efp_eV: number[];
   n_cm3: number[];
   p_cm3: number[];
-  // Output characteristic family Ic vs Vce for multiple Ib
+  // Active output curve evaluated at exact LIVE Ib_mA so the operating point sits identically on its curve!
+  activeCurve: { ib_uA: number; points: { Vce: number; Ic_mA: number }[] };
+  // Reference family Ic vs Vce for comparison
   icCurves: { ib_uA: number; points: { Vce: number; Ic_mA: number }[] }[];
 }
 
+function cothSafe(x: number): number {
+  const xc = Math.max(1e-4, x);
+  return xc > 18 ? 1 : 1 / Math.tanh(xc);
+}
+
+function cschSafe(x: number): number {
+  const xc = Math.max(1e-4, x);
+  if (xc > 18) return 2 * Math.exp(-xc);
+  return 1 / Math.sinh(xc);
+}
+
+function safeExpm1(x: number): number {
+  return Math.expm1(Math.max(-650, Math.min(60, x)));
+}
+
+/**
+ * Unified finite-base Ebers-Moll NPN BJT solver.
+ * References: Meng Qingju 2nd Ed. Ch. 3 §3.2 (p. 111–112 eqs 3-2-1 to 3-2-12),
+ * §3.3 (p. 116–117 eqs 3-3-16 to 3-3-22), §3.4 (p. 120 eqs 3-4-5, 3-4-6).
+ *
+ * Strictly satisfies:
+ *  - I_E = I_C + I_B to machine precision
+ *  - Monotonic I_C(V_BE) across forward-active low-injection regime (no V_BE/V_t <= 26 cap!)
+ *  - No artificial 0.998 cap on alpha
+ *  - Exact neutral-base sinh minority profile over [0, W_B,eff]
+ *  - Operating point (V_CE, I_C) sits identically on `activeCurve` for the live I_B
+ */
 export function solveBJT(
   Ne: number,
   Nb: number,
@@ -45,76 +75,116 @@ export function solveBJT(
   const Vt = thermalVoltage(T);
   const eqE = solveEquilibriumCarriers(Ne, 0, T);
   const eqB = solveEquilibriumCarriers(0, Nb, T);
+  const eqC = solveEquilibriumCarriers(Nc, 0, T);
   const ni = eqB.ni;
   const Eg = eqB.Eg;
+  const area = 1e-4; // 1e-4 cm^2 active emitter area
 
-  const Vcb = Vce - Vbe;
-  const Vbc = -Vcb;
+  const VdE = Math.max(0.1, eqE.ef_eV - eqB.ef_eV);
+  const VdC = Math.max(0.1, eqC.ef_eV - eqB.ef_eV);
 
-  // Built-in potentials
-  const VdE = Math.max(0.1, Vt * Math.log((Ne * Nb) / (ni * ni)));
-  const VdC = Math.max(0.1, Vt * Math.log((Nc * Nb) / (ni * ni)));
-
-  // Effective barrier & depletion widths into base
-  const VebBarrier = Math.max(2 * Vt, VdE - Vbe);
-  const VcbBarrier = Math.max(2 * Vt, VdC + Vcb);
-
-  const xpE_cm = Math.sqrt((2 * EPS_SI * VebBarrier * Ne) / (Q_E * Nb * (Ne + Nb)));
-  const xnE_cm = Math.sqrt((2 * EPS_SI * VebBarrier * Nb) / (Q_E * Ne * (Ne + Nb)));
-  const xpC_cm = Math.sqrt((2 * EPS_SI * VcbBarrier * Nc) / (Q_E * Nb * (Nc + Nb)));
-  const xnC_cm = Math.sqrt((2 * EPS_SI * VcbBarrier * Nb) / (Q_E * Nc * (Nc + Nb)));
-
-  const Wb_cm = Math.max(0.15e-4, Wb_um * 1e-4);
-  // Early effect: base width modulated by depletion extensions
-  const WbEff_cm = Math.max(0.08e-4, Wb_cm - 0.5 * (xpE_cm + xpC_cm));
-  const WbEff_um = WbEff_cm * 1e4;
-
-  // Diffusion lengths (tauB ~ 0.15 us so Ln ~ 20 um at 300K, making Wb=0.8 um << Ln -> high beta,
-  // while dragging Wb up to 15-30 um clearly collapses beta!)
   const tauB_s = 0.08e-6;
   const Ln_cm = Math.sqrt(eqB.Dn * tauB_s);
   const Ln_um = Ln_cm * 1e4;
   const LpE_cm = Math.sqrt(eqE.Dp * 0.05e-6);
+  const LpC_cm = Math.sqrt(eqC.Dp * 0.08e-6);
 
-  // Base transport factor alphaT = 1 / cosh(Wb_eff / Ln)
-  const wOverL = Math.min(12, WbEff_cm / Math.max(1e-6, Ln_cm));
-  const alphaT = 1 / Math.cosh(wOverL);
-  // Emitter injection efficiency gamma
-  const gammaDen =
-    1 + (eqE.Dp * Nb * Ln_cm * Math.tanh(wOverL)) / Math.max(1e-12, eqB.Dn * Ne * LpE_cm);
-  const gamma = 1 / gammaDen;
+  const nb0 = eqB.n0;
+  const pE0 = eqE.p0;
+  const pC0 = eqC.p0;
+  const Wb_cm = Math.max(0.15e-4, Wb_um * 1e-4);
 
-  const alpha = Math.min(0.998, Math.max(0.01, gamma * alphaT));
-  const beta = alpha / (1 - alpha);
+  const evalCore = (vbe: number, vce: number) => {
+    const vcb = vce - vbe;
+    const vbc = -vcb;
+    const VebBarrier = Math.max(2 * Vt, VdE - vbe);
+    const VcbBarrier = Math.max(2 * Vt, VdC + vcb);
 
-  // Active device cross-section area A = 1e-4 cm^2
-  const area = 1e-4;
-  const nb0 = (ni * ni) / Nb;
-  const Is_A = (area * Q_E * eqB.Dn * nb0) / Math.max(1e-5, WbEff_cm);
+    const xpE_cm = Math.sqrt((2 * EPS_SI * VebBarrier * Ne) / (Q_E * Nb * (Ne + Nb)));
+    const xnE_cm = Math.sqrt((2 * EPS_SI * VebBarrier * Nb) / (Q_E * Ne * (Ne + Nb)));
+    const xpC_cm = Math.sqrt((2 * EPS_SI * VcbBarrier * Nc) / (Q_E * Nb * (Nc + Nb)));
+    const xnC_cm = Math.sqrt((2 * EPS_SI * VcbBarrier * Nb) / (Q_E * Nc * (Nc + Nb)));
 
-  // Ebers-Moll currents with capped exponent for numerical hygiene
-  const expBE = Math.exp(Math.max(-35, Math.min(26, Vbe / Vt))) - 1;
-  const expBC = Math.exp(Math.max(-35, Math.min(26, Vbc / Vt))) - 1;
+    // Exact effective neutral base width (geometric width minus BE & BC depletion encroachment)
+    const WbEff_cm = Math.max(0.05e-4, Wb_cm - xpE_cm - xpC_cm);
+    const wOverL = Math.max(1e-4, WbEff_cm / Math.max(1e-8, Ln_cm));
 
-  const alphaR = 0.45 * alphaT;
-  const If = Is_A * expBE;
-  const Ir = (Is_A * alpha / alphaR) * expBC;
+    const alphaT = 1 / Math.cosh(Math.min(18, wOverL));
+    const cothW = cothSafe(wOverL);
+    const cschW = cschSafe(wOverL);
 
-  const Ic_A = alpha * If - Ir;
-  const Ie_A = If - alphaR * Ir;
-  const Ib_A = Ie_A - Ic_A;
+    const qADnNb0OverL = (area * Q_E * eqB.Dn * nb0) / Math.max(1e-8, Ln_cm);
+    const qADpE = (area * Q_E * eqE.Dp * pE0) / Math.max(1e-8, LpE_cm);
+    const qADpC = (area * Q_E * eqC.Dp * pC0) / Math.max(1e-8, LpC_cm);
+
+    // Exact emitter injection efficiency (finite base eq 3-3-18 vs 3-3-13)
+    const gamma = 1 / (1 + qADpE / Math.max(1e-30, qADnNb0OverL * cothW));
+    const alpha = gamma * alphaT;
+    const beta = alpha / Math.max(1e-9, 1 - alpha);
+
+    // Unclamped Ebers-Moll / coupled diffusion currents (overflow safe up to exp(60))
+    const eBE = safeExpm1(vbe / Vt);
+    const eBC = safeExpm1(vbc / Vt);
+
+    const InE_A = qADnNb0OverL * (cothW * eBE - cschW * eBC);
+    const InC_A = qADnNb0OverL * (cschW * eBE - cothW * eBC);
+    const IpE_A = qADpE * eBE;
+    const IpC_A = qADpC * eBC;
+
+    const Ie_A = InE_A + IpE_A;
+    const Ic_A = InC_A - IpC_A;
+    const Ib_A = Ie_A - Ic_A; // Strictly satisfies I_E = I_C + I_B!
+
+    return {
+      vcb,
+      vbc,
+      VebBarrier,
+      VcbBarrier,
+      xpE_cm,
+      xnE_cm,
+      xpC_cm,
+      xnC_cm,
+      WbEff_cm,
+      alphaT,
+      gamma,
+      alpha,
+      beta,
+      Ie_A,
+      Ic_A,
+      Ib_A,
+      eBE,
+      eBC,
+    };
+  };
+
+  const op = evalCore(Vbe, Vce);
+  const deltaNB0 = nb0 * op.eBE;
+  const highInjection = deltaNB0 > 0.1 * eqB.p0 || Vbe > VdE - 3 * Vt;
 
   let mode: BJTResult['mode'] = 'active';
-  if (Vbe < 0.35 && Vbc < 0.35) mode = 'cutoff';
-  else if (Vbe >= 0.35 && Vbc >= 0.2) mode = 'saturation';
-  else if (Vbe < 0.35 && Vbc >= 0.35) mode = 'reverse-active';
+  if (Vbe < 0.35 && op.vbc < 0.35) mode = 'cutoff';
+  else if (Vbe >= 0.35 && op.vbc >= 0.2) mode = 'saturation';
+  else if (Vbe < 0.35 && op.vbc >= 0.35) mode = 'reverse-active';
 
-  // Spatial grid: Emitter [-2, -wNorm], Base [-wNorm, wNorm], Collector [wNorm, 2]
-  // Map u in [-1, 1] onto physical xUm in [-Xhalf, Xhalf]
+  // Helper: solve V_BE yielding target I_B at given V_CE (strictly monotonic in forward regime)
+  const solveIcForIbAtVce = (ibTarget_A: number, vce: number): number => {
+    if (ibTarget_A <= 1e-18) return Math.max(0, evalCore(0, vce).Ic_A * 1e3);
+    let lo = 0.0;
+    let hi = Math.min(1.15, VdE + 0.15);
+    for (let iter = 0; iter < 54; iter++) {
+      const mid = 0.5 * (lo + hi);
+      const r = evalCore(mid, vce);
+      if (r.Ib_A < ibTarget_A) lo = mid;
+      else hi = mid;
+    }
+    return Math.max(0, evalCore(0.5 * (lo + hi), vce).Ic_A * 1e3);
+  };
+
+  // Spatial grid centered on geometric base [-Wb_um/2, +Wb_um/2]
   const baseVisualHalfUm = Math.max(0.5, Wb_um * 0.5);
   const xHalfUm = Math.max(3.5, Wb_um * 1.35 + 2.0);
-  const uE = -baseVisualHalfUm / xHalfUm; // BE metallurgical junction u
-  const uC = baseVisualHalfUm / xHalfUm; // BC metallurgical junction u
+  const uE = -baseVisualHalfUm / xHalfUm;
+  const uC = baseVisualHalfUm / xHalfUm;
 
   const u: number[] = [];
   const xUm: number[] = [];
@@ -129,13 +199,9 @@ export function solveBJT(
   const n_cm3: number[] = [];
   const p_cm3: number[] = [];
 
-  const expBE_disp = Math.exp(Math.max(-30, Math.min(24, Math.min(Vbe, VdE - 0.05) / Vt))) - 1;
-  const expBC_disp = Math.exp(Math.max(-30, Math.min(24, Math.min(Vbc, VdC - 0.05) / Vt))) - 1;
-
-  // Potential relative to Emitter: Emitter psi=0 -> Base rises by VebBarrier -> Collector rises further by VcbBarrier
-  const psiBase = VebBarrier;
-  const psiColl = VebBarrier + (Vcb >= 0 ? VcbBarrier - VdE * 0.0 : VcbBarrier);
-  const eiE = -Vt * Math.log(Ne / ni);
+  const eBE_disp = safeExpm1(Math.min(Vbe, VdE - 0.03) / Vt);
+  const eBC_disp = safeExpm1(Math.min(op.vbc, VdC - 0.03) / Vt);
+  const eiE = eqE.ei_eV - eqE.ef_eV; // Emitter E_Fn = 0 eV reference
 
   for (let i = 0; i < samples; i++) {
     const ui = -1 + (2 * i) / (samples - 1);
@@ -146,48 +212,43 @@ export function solveBJT(
     u.push(ui);
     xUm.push(xu);
 
+    const dE = x_cm - xBE_cm;
+    const dC = x_cm - xBC_cm;
+    const xEL = -op.xnE_cm;
+    const xER = op.xpE_cm;
+    const xCL = -op.xpC_cm;
+    const xCR = op.xnC_cm;
+
     let rho = 0;
     let E = 0;
     let psi = 0;
 
-    // Smooth analytic junctions centered at xBE_cm and xBC_cm
-    const dE = x_cm - xBE_cm;
-    const dC = x_cm - xBC_cm;
-    const xEL = -xnE_cm;
-    const xER = xpE_cm;
-    const xCL = -xpC_cm;
-    const xCR = xnC_cm;
-
     if (dE >= xEL && dE < 0) {
-      // N+ Emitter depletion (+)
       rho = Q_E * Ne;
       const dx = dE - xEL;
       E = (Q_E * Ne * dx) / EPS_SI;
       psi = -(Q_E * Ne * dx * dx) / (2 * EPS_SI);
     } else if (dE >= 0 && dE <= xER) {
-      // P Base BE depletion (-)
       rho = -Q_E * Nb;
       const dx = xER - dE;
       E = (Q_E * Nb * dx) / EPS_SI;
-      psi = -VebBarrier + (Q_E * Nb * dx * dx) / (2 * EPS_SI);
+      psi = -op.VebBarrier + (Q_E * Nb * dx * dx) / (2 * EPS_SI);
     } else if (dC >= xCL && dC < 0) {
-      // P Base BC depletion (-)
       rho = -Q_E * Nb;
       const dx = dC - xCL;
       E = -(Q_E * Nb * dx) / EPS_SI;
-      psi = -VebBarrier + (Q_E * Nb * dx * dx) / (2 * EPS_SI);
+      psi = -op.VebBarrier + (Q_E * Nb * dx * dx) / (2 * EPS_SI);
     } else if (dC >= 0 && dC <= xCR) {
-      // N Collector depletion (+)
       rho = Q_E * Nc;
       const dx = xCR - dC;
       E = -(Q_E * Nc * dx) / EPS_SI;
-      psi = -VebBarrier + VcbBarrier - (Q_E * Nc * dx * dx) / (2 * EPS_SI);
+      psi = -op.VebBarrier + op.VcbBarrier - (Q_E * Nc * dx * dx) / (2 * EPS_SI);
     } else if (dE < xEL) {
       psi = 0;
     } else if (dE > xER && dC < xCL) {
-      psi = -psiBase;
+      psi = -op.VebBarrier;
     } else {
-      psi = -VebBarrier + VcbBarrier;
+      psi = -op.VebBarrier + op.VcbBarrier;
     }
 
     rho_Ccm3.push(rho);
@@ -196,51 +257,45 @@ export function solveBJT(
 
     const ei = eiE - psi;
     ei_eV.push(ei);
-    ec_eV.push(ei + Eg / 2);
-    ev_eV.push(ei - Eg / 2);
+    ec_eV.push(ei + Eg / 2 - eqE.ei_eV);
+    ev_eV.push(ei - Eg / 2 - eqE.ei_eV);
 
-    // Smooth quasi-Fermi levels without artificial depletion-region spikes:
-    // Emitter: E_Fn = 0; Base: E_Fp = -Vbe; Collector: E_Fn = -Vce.
-    let nVal = Ne;
-    let pVal = (ni * ni) / Ne;
+    let nVal = eqE.n0;
+    let pVal = pE0;
     let efnOut = 0;
     let efpOut = -Vbe;
     if (dE < xEL) {
-      nVal = Ne;
-      pVal = Math.max(1e-6, (ni * ni) / Ne + ((ni * ni) / Ne) * expBE_disp * Math.exp(dE / Math.max(1e-5, LpE_cm * 0.2)));
+      nVal = eqE.n0;
+      pVal = Math.max(1e-12, pE0 + pE0 * eBE_disp * Math.exp((dE - xEL) / Math.max(1e-6, LpE_cm)));
       efnOut = 0;
       efpOut = Math.min(0, Math.max(-Vbe, ei - Vt * Math.log(pVal / ni)));
     } else if (dE >= xEL && dE <= xER) {
-      // BE depletion region: flat E_Fn = 0, flat E_Fp = -Vbe
       efnOut = 0;
       efpOut = -Vbe;
-      nVal = Math.max(1e-6, ni * Math.exp(Math.max(-35, Math.min(35, (efnOut - ei) / Vt))));
-      pVal = Math.max(1e-6, ni * Math.exp(Math.max(-35, Math.min(35, (ei - efpOut) / Vt))));
+      nVal = Math.max(1e-12, ni * Math.exp(Math.max(-60, Math.min(60, (efnOut - ei) / Vt))));
+      pVal = Math.max(1e-12, ni * Math.exp(Math.max(-60, Math.min(60, (ei - efpOut) / Vt))));
     } else if (dE > xER && dC < xCL) {
-      // Neutral Base: minority electron diffusion from E_Fn = 0 toward BC edge
-      const z = Math.max(0, Math.min(1, dE / Math.max(1e-6, Wb_cm)));
-      const argW = Math.min(10, Wb_cm / Math.max(1e-6, Ln_cm));
+      // Exact neutral-base coordinate z in [0, 1] using WbEff_cm (NOT Wb_cm!)
+      const z = Math.max(0, Math.min(1, (dE - xER) / Math.max(1e-8, op.WbEff_cm)));
+      const argW = Math.min(18, op.WbEff_cm / Math.max(1e-8, Ln_cm));
       const sinhW = Math.sinh(argW);
       const deltaN =
-        (nb0 * expBE_disp * Math.sinh(argW * (1 - z)) + nb0 * expBC_disp * Math.sinh(argW * z)) /
-        Math.max(1e-6, sinhW);
-      nVal = Math.max(1e-6, nb0 + deltaN);
-      pVal = Math.max(1e-6, Nb + Math.max(0, deltaN));
+        sinhW > 1e-8
+          ? (nb0 * eBE_disp * Math.sinh(argW * (1 - z)) + nb0 * eBC_disp * Math.sinh(argW * z)) / sinhW
+          : nb0 * (eBE_disp * (1 - z) + eBC_disp * z);
+      nVal = Math.max(1e-12, nb0 + deltaN);
+      pVal = Math.max(1e-12, eqB.p0 + Math.max(0, deltaN));
       efpOut = -Vbe;
-      const efnDiff = ei + Vt * Math.log(nVal / ni);
-      const lo = Math.min(0, -Vce);
-      const hi = Math.max(0, -Vce);
-      efnOut = Math.max(lo, Math.min(hi, efnDiff));
+      efnOut = Math.max(Math.min(0, -Vce), Math.min(Math.max(0, -Vce), ei + Vt * Math.log(nVal / ni)));
     } else if (dC >= xCL && dC <= xCR) {
-      // BC depletion region: smooth bridge from Base minority level to Collector E_Fn = -Vce
       const fracC = (dC - xCL) / Math.max(1e-9, xCR - xCL);
       efnOut = -Vce * (0.25 + 0.75 * fracC);
       efpOut = -Vbe;
-      nVal = Math.max(1e-6, ni * Math.exp(Math.max(-35, Math.min(35, (efnOut - ei) / Vt))));
-      pVal = Math.max(1e-6, ni * Math.exp(Math.max(-35, Math.min(35, (ei - efpOut) / Vt))));
+      nVal = Math.max(1e-12, ni * Math.exp(Math.max(-60, Math.min(60, (efnOut - ei) / Vt))));
+      pVal = Math.max(1e-12, ni * Math.exp(Math.max(-60, Math.min(60, (ei - efpOut) / Vt))));
     } else {
-      nVal = Nc;
-      pVal = Math.max(1e-6, (ni * ni) / Nc + ((ni * ni) / Nc) * expBC_disp * Math.exp(-dC / Math.max(1e-5, Ln_cm * 0.2)));
+      nVal = eqC.n0;
+      pVal = Math.max(1e-12, pC0 + pC0 * eBC_disp * Math.exp(-(dC - xCR) / Math.max(1e-6, LpC_cm)));
       efnOut = -Vce;
       efpOut = Math.min(0, Math.max(-Vce - Math.abs(Vbe), ei - Vt * Math.log(pVal / ni)));
     }
@@ -249,19 +304,30 @@ export function solveBJT(
     p_cm3.push(pVal);
     efn_eV.push(efnOut);
     efp_eV.push(efpOut);
-    void psiColl;
   }
 
-  // Output characteristic family Ic vs Vce for 4 base currents (uA)
-  const ibTargets_uA = [10, 25, 45, 70];
-  const Va = 35; // Early voltage (V)
+  // Live Ib curve: operating point (Vce, Ic_mA) lies EXACTLY on this curve!
+  const ibLive_uA = Math.max(0, op.Ib_A * 1e6);
+  const activePts: { Vce: number; Ic_mA: number }[] = [];
+  for (let k = 0; k <= 50; k++) {
+    const vc = (k / 50) * 5.0;
+    activePts.push({
+      Vce: vc,
+      Ic_mA: Math.abs(vc - Vce) < 1e-4 ? op.Ic_A * 1e3 : solveIcForIbAtVce(Math.max(0, op.Ib_A), vc),
+    });
+  }
+  const activeCurve = { ib_uA: ibLive_uA, points: activePts };
+
+  // Reference family scaled sensibly around the live Ib order of magnitude
+  const scaleRef = ibLive_uA > 0.1 ? Math.pow(10, Math.floor(Math.log10(ibLive_uA))) : 1;
+  const ibTargets_uA = [0.5 * scaleRef, 1.5 * scaleRef, 3.0 * scaleRef, 5.0 * scaleRef].map((v) =>
+    Number(v.toPrecision(2))
+  );
   const icCurves = ibTargets_uA.map((ib_uA) => {
     const pts: { Vce: number; Ic_mA: number }[] = [];
     for (let k = 0; k <= 50; k++) {
-      const vce = (k / 50) * 5.0;
-      const satFactor = Math.tanh(vce / 0.22);
-      const ic_mA = beta * (ib_uA * 1e-3) * satFactor * (1 + vce / Va);
-      pts.push({ Vce: vce, Ic_mA: ic_mA });
+      const vc = (k / 50) * 5.0;
+      pts.push({ Vce: vc, Ic_mA: solveIcForIbAtVce(ib_uA * 1e-6, vc) });
     }
     return { ib_uA, points: pts };
   });
@@ -269,17 +335,18 @@ export function solveBJT(
   return {
     Vbe,
     Vce,
-    Vcb,
+    Vcb: op.vcb,
     Wb_um,
-    WbEff_um,
+    WbEff_um: op.WbEff_cm * 1e4,
     Ln_um,
-    gamma,
-    alphaT,
-    alpha,
-    beta,
-    Ic_mA: Ic_A * 1e3,
-    Ib_mA: Ib_A * 1e3,
-    Ie_mA: Ie_A * 1e3,
+    gamma: op.gamma,
+    alphaT: op.alphaT,
+    alpha: op.alpha,
+    beta: op.beta,
+    Ic_mA: op.Ic_A * 1e3,
+    Ib_mA: op.Ib_A * 1e3,
+    Ie_mA: op.Ie_A * 1e3,
+    highInjection,
     mode,
     u,
     xUm,
@@ -293,6 +360,7 @@ export function solveBJT(
     efp_eV,
     n_cm3,
     p_cm3,
+    activeCurve,
     icCurves,
   };
 }

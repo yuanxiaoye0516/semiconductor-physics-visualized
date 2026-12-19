@@ -79,8 +79,10 @@ export interface EquilibriumResult {
   efRelEi: number; // E_F - E_i (eV)
   ecRelEf: number; // E_c - E_F (eV)
   efRelEv: number; // E_F - E_v (eV)
-  muN: number; // cm^2/(V s)
-  muP: number; // cm^2/(V s)
+  degeneracyMargin_kT: number; // min(E_c - E_F, E_F - E_v) / (k_B T)
+  isDegenerate: boolean; // true when E_F is within 3 k_B T of either band edge (Boltzmann approx invalid)
+  muN: number; // unified low-field electron mobility cm^2/(V s)
+  muP: number; // unified low-field hole mobility cm^2/(V s)
   Dn: number; // cm^2/s
   Dp: number; // cm^2/s
   tauM_n: number; // ps (effective momentum relaxation time scale)
@@ -177,27 +179,59 @@ export function intrinsicLevelOffset(T: number): number {
 }
 
 /**
- * Caughey-Thomas mobility model for Silicon (cm^2 / (V s)).
+ * Unified Matthiessen low-field Silicon mobility model (phonon + ionized impurity scattering).
+ * Shared identically by Stage ② equilibrium, Stage ③ drift, Stage ④ diffusion/Einstein,
+ * Stage ⑤ recombination, and downstream device bulk parameters.
+ *
+ * At 300 K, Nd = 1e16, Na = 0: mu0N = 1102.28 cm^2/(V·s), tauM_n = 0.16295 ps, phononShare = 0.8105.
+ * Note on temperature exponents: idealized acoustic-phonon scattering gives T^-3/2;
+ * Silicon experiments include intervalley/optical phonon scattering (~T^-2.25 electrons, ~T^-2.20 holes).
+ */
+export function computeLowFieldMobilitySi(
+  NI_ionized: number,
+  T: number
+): {
+  muLn: number;
+  muIn: number;
+  mu0N: number;
+  muLp: number;
+  muIp: number;
+  mu0P: number;
+  phononShareN: number;
+  impurityShareN: number;
+} {
+  const Tr = Math.max(50, Math.min(800, T)) / 300;
+  const NI = Math.max(1e12, NI_ionized);
+  const logArg = 1 + (1.4e19 * Tr * Tr) / NI;
+  const logTerm = Math.max(0.5, Math.log(logArg));
+
+  const muLn = 1360 * Math.pow(Tr, -2.25);
+  const muIn = (4.2e20 * Math.pow(Tr, 1.5)) / (NI * logTerm);
+  const mu0N = 1 / (1 / muLn + 1 / muIn);
+
+  const muLp = 480 * Math.pow(Tr, -2.20);
+  const muIp = (1.6e20 * Math.pow(Tr, 1.5)) / (NI * logTerm);
+  const mu0P = 1 / (1 / muLp + 1 / muIp);
+
+  return {
+    muLn,
+    muIn,
+    mu0N,
+    muLp,
+    muIp,
+    mu0P,
+    phononShareN: mu0N / muLn,
+    impurityShareN: mu0N / muIn,
+  };
+}
+
+/**
+ * Legacy helper aliased to the unified Matthiessen low-field mobility model so
+ * no two modules can ever disagree on Silicon low-field mobility.
  */
 export function mobilitySi(Ntotal: number, T: number): { muN: number; muP: number } {
-  const Tr = Math.max(50, T) / 300;
-  const N = Math.max(1e12, Ntotal);
-
-  // Electrons
-  const muMinN = 88 * Math.pow(Tr, -0.57);
-  const mu0N = 1252 * Math.pow(Tr, -2.33);
-  const NrefN = 1.26e17 * Math.pow(Tr, 2.4);
-  const alphaN = 0.88 * Math.pow(Tr, -0.146);
-  const muN = muMinN + mu0N / (1 + Math.pow(N / NrefN, alphaN));
-
-  // Holes
-  const muMinP = 54.3 * Math.pow(Tr, -0.57);
-  const mu0P = 407 * Math.pow(Tr, -2.23);
-  const NrefP = 2.35e17 * Math.pow(Tr, 2.4);
-  const alphaP = 0.88 * Math.pow(Tr, -0.146);
-  const muP = muMinP + mu0P / (1 + Math.pow(N / NrefP, alphaP));
-
-  return { muN, muP };
+  const m = computeLowFieldMobilitySi(Ntotal, T);
+  return { muN: m.mu0N, muP: m.mu0P };
 }
 
 /**
@@ -276,9 +310,16 @@ export function solveEquilibriumCarriers(Nd: number, Na: number, T: number): Equ
 
   const fullIon = solveCompleteIonization(Nd, Na, Tc);
 
-  const { muN, muP } = mobilitySi(Nd + Na, Tc);
+  const lowMob = computeLowFieldMobilitySi(NdIonized + NaIonized, Tc);
+  const muN = lowMob.mu0N;
+  const muP = lowMob.mu0P;
   const Dn = diffusionCoeff(muN, Tc);
   const Dp = diffusionCoeff(muP, Tc);
+
+  const ecRelEf = ec - ef;
+  const efRelEv = ef - ev;
+  const degeneracyMargin_kT = Math.min(ecRelEf, efRelEv) / kT;
+  const isDegenerate = degeneracyMargin_kT < 3.0;
 
   // Conductivity effective mass m_ce = 0.26 m0, m_ch = 0.386 m0 -> tau_m = mu * m* / q (in ps)
   const m0_over_q = 9.1093837e-31 / 1.602176634e-19; // V*s^2/m^2 = 1e4 V*s^2/cm^2
@@ -364,8 +405,10 @@ export function solveEquilibriumCarriers(Nd: number, Na: number, T: number): Equ
     ed_eV: ed,
     ea_eV: ea,
     efRelEi: ef - ei,
-    ecRelEf: ec - ef,
-    efRelEv: ef - ev,
+    ecRelEf,
+    efRelEv,
+    degeneracyMargin_kT,
+    isDegenerate,
     muN,
     muP,
     Dn,
@@ -418,6 +461,10 @@ export function describeDopingRegime(eq: EquilibriumResult): {
       : (eq.ionRatioEff * 100).toFixed(1);
   const netRatioPct = (eq.ionRatioEff * 100).toFixed(1);
 
+  const degNote = eq.isDegenerate
+    ? ' · ⚠ 简并区：玻尔兹曼近似失效（需费米-狄拉克积分 F₁/₂）'
+    : '';
+
   if (eq.regimePhase === 'intrinsic') {
     const compNote =
       eq.materialType === 'compensated-neutral'
@@ -427,8 +474,8 @@ export function describeDopingRegime(eq: EquilibriumResult): {
       typeBadgeZh,
       regimeTitleZh: '本征激发主导区',
       satFormulaLatex: 'n_0 \\approx p_0 \\approx n_i',
-      fullBadgeText: `当前 ${eq.T.toFixed(0)} K · ${typeBadgeZh} · 本征主导区 ${compNote}`,
-      bottomNarrative: `当前 $${eq.T.toFixed(0)}\\text{ K}$ 下本征激发主导：$${'n_0 \\approx p_0 \\approx n_i = ' + eq.ni.toExponential(2)}\\text{ cm}^{-3}$`,
+      fullBadgeText: `当前 ${eq.T.toFixed(0)} K · ${typeBadgeZh} · 本征主导区 ${compNote}${degNote}`,
+      bottomNarrative: `当前 $${eq.T.toFixed(0)}\\text{ K}$ 下本征激发主导：$${'n_0 \\approx p_0 \\approx n_i = ' + eq.ni.toExponential(2)}\\text{ cm}^{-3}$${eq.isDegenerate ? '（⚠ 已进入简并边界）' : ''}`,
     };
   }
   if (eq.regimePhase === 'sat-to-intrinsic') {
@@ -436,7 +483,7 @@ export function describeDopingRegime(eq: EquilibriumResult): {
       typeBadgeZh,
       regimeTitleZh: '饱和→本征过渡区',
       satFormulaLatex,
-      fullBadgeText: `当前 ${eq.T.toFixed(0)} K · ${typeBadgeZh} · 饱和→本征过渡区（n_i/|N_D-N_A|=${(eq.intrinsicRatio * 100).toFixed(0)}%）`,
+      fullBadgeText: `当前 ${eq.T.toFixed(0)} K · ${typeBadgeZh} · 饱和→本征过渡区（n_i/|N_D-N_A|=${(eq.intrinsicRatio * 100).toFixed(0)}%）${degNote}`,
       bottomNarrative: `当前 $${eq.T.toFixed(0)}\\text{ K}$ 处于饱和→本征过渡区（$n_i/|\\Delta N|=${(eq.intrinsicRatio * 100).toFixed(0)}\\%$），热激发正抬升少子浓度`,
     };
   }
@@ -445,7 +492,7 @@ export function describeDopingRegime(eq: EquilibriumResult): {
       typeBadgeZh,
       regimeTitleZh: '弱电离（冻结）区',
       satFormulaLatex,
-      fullBadgeText: `当前 ${eq.T.toFixed(0)} K · ${typeBadgeZh} · 弱电离（冻结）区（有效电离率 ${netRatioPct}%）`,
+      fullBadgeText: `当前 ${eq.T.toFixed(0)} K · ${typeBadgeZh} · 弱电离（冻结）区（有效电离率 ${netRatioPct}%）${degNote}`,
       bottomNarrative: `当前 $${eq.T.toFixed(0)}\\text{ K}$ 处于弱电离（冻结）区（${isP ? `受主电离率 $${ionPct}\\%$` : `施主电离率 $${ionPct}\\%$` }），多数载流子低于净掺杂 $|N_D-N_A|$`,
     };
   }
@@ -454,7 +501,7 @@ export function describeDopingRegime(eq: EquilibriumResult): {
       typeBadgeZh,
       regimeTitleZh: '弱电离→饱和过渡区',
       satFormulaLatex,
-      fullBadgeText: `当前 ${eq.T.toFixed(0)} K · ${typeBadgeZh} · 弱电离→饱和过渡区（有效电离率 ${netRatioPct}%）`,
+      fullBadgeText: `当前 ${eq.T.toFixed(0)} K · ${typeBadgeZh} · 弱电离→饱和过渡区（有效电离率 ${netRatioPct}%）${degNote}`,
       bottomNarrative: `当前 $${eq.T.toFixed(0)}\\text{ K}$ 处于弱电离→饱和过渡区（${isP ? `受主电离率 $${ionPct}\\%$` : `施主电离率 $${ionPct}\\%$` }），正趋向 $${satFormulaLatex}$`,
     };
   }
@@ -462,8 +509,8 @@ export function describeDopingRegime(eq: EquilibriumResult): {
     typeBadgeZh,
     regimeTitleZh: '杂质电离饱和区',
     satFormulaLatex,
-    fullBadgeText: `当前 ${eq.T.toFixed(0)} K · ${typeBadgeZh} · 杂质电离饱和区（${satFormulaPlain} · 电离率 ${ionPct}%）`,
-    bottomNarrative: `当前 $${eq.T.toFixed(0)}\\text{ K}$ 为 ${typeBadgeZh} 杂质电离饱和区（${isP ? `受主电离率 $${ionPct}\\%$` : `施主电离率 $${ionPct}\\%$` }）：$${satFormulaLatex}$`,
+    fullBadgeText: `当前 ${eq.T.toFixed(0)} K · ${typeBadgeZh} · 杂质电离饱和区（${satFormulaPlain} · 电离率 ${ionPct}%）${degNote}`,
+    bottomNarrative: `当前 $${eq.T.toFixed(0)}\\text{ K}$ 为 ${typeBadgeZh} 杂质电离饱和区（${isP ? `受主电离率 $${ionPct}\\%$` : `施主电离率 $${ionPct}\\%$` }）：$${satFormulaLatex}$${eq.isDegenerate ? '（⚠ 重掺杂接近简并边界）' : ''}`,
   };
 }
 
@@ -626,14 +673,12 @@ export function solveDriftScattering(
   const Tr = Tc / 300;
   const eq = solveEquilibriumCarriers(Nd, Na, Tc);
 
-  const muL = 1360 * Math.pow(Tr, -2.25);
-  const NI = Math.max(1e12, eq.NdIonized + eq.NaIonized);
-  const logArg = 1 + (1.4e19 * Tr * Tr) / NI;
-  const muI = (4.2e20 * Math.pow(Tr, 1.5)) / (NI * Math.max(0.5, Math.log(logArg)));
-
-  const muMat = 1 / (1 / muL + 1 / muI);
-  const phononShare = muMat / muL;
-  const impurityShare = muMat / muI;
+  const lowMob = computeLowFieldMobilitySi(eq.NdIonized + eq.NaIonized, Tc);
+  const muL = lowMob.muLn;
+  const muI = lowMob.muIn;
+  const muMat = lowMob.mu0N;
+  const phononShare = lowMob.phononShareN;
+  const impurityShare = lowMob.impurityShareN;
 
   const m0_over_q = 9.1093837e-31 / 1.602176634e-19;
   const convPs = 1e-4 * (0.26 * m0_over_q) * 1e12;
@@ -644,7 +689,7 @@ export function solveDriftScattering(
   const vsat_cms = 1.0e7 * Math.pow(1 / Tr, 0.22);
   const Eabs = Math.abs(Efield_Vcm);
   const mu0N = muMat;
-  const mu0P = eq.muP;
+  const mu0P = lowMob.mu0P;
   const muEffN = mu0N / (1 + (mu0N * Eabs) / vsat_cms);
   const muEffP = mu0P / (1 + (mu0P * Eabs) / (vsat_cms * 0.85));
   const vdOhm_cms = mu0N * Eabs;

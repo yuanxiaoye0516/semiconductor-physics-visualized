@@ -109,6 +109,23 @@ async function main() {
     await page.goto(PREVIEW_URL, { waitUntil: 'networkidle0', timeout: 30000 });
     await sleep(500);
 
+    // 0. v8.0 Fresh load defaults to Stage ① ('lattice') and Quick-Diffusion pill jumps to Stage ④ with Eext = 0
+    const initialCheck = await page.evaluate(() => ({
+      stage: window.__APP_STORE__.getState().stage,
+      hasQuickDiff: Boolean(document.getElementById('btn-quick-diffusion')),
+      badgeCount: document.querySelectorAll('#model-badges-strip .model-badge').length,
+    }));
+    assert(initialCheck.stage === 'lattice', `Expected initial stage 'lattice', got ${initialCheck.stage}`);
+    assert(initialCheck.hasQuickDiff, 'Missing #btn-quick-diffusion pill on Stage ①');
+    assert(initialCheck.badgeCount >= 1, 'Expected model fidelity badges inside #model-badges-strip');
+    await page.click('#btn-quick-diffusion');
+    await sleep(300);
+    const qdCheck = await page.evaluate(() => ({
+      stage: window.__APP_STORE__.getState().stage,
+      Eext: window.__APP_STORE__.getState().params.Eext,
+    }));
+    assert(qdCheck.stage === 'transport' && qdCheck.Eext === 0, `Quick diffusion check failed: ${JSON.stringify(qdCheck)}`);
+
     // 1. Stage ① Dark Sumi Slate settled at t=1.0 -> rich KaTeX prose, zero raw underscores, zero top-left overlap
     await page.evaluate(() => {
       const s = window.__APP_STORE__;
@@ -377,14 +394,14 @@ async function main() {
     await sleep(220);
     await page.screenshot({ path: path.join(SCRATCH_DIR, 'v7_stage2_neutrality.png') });
 
-    // Verify Stage ⑤ has 5 tracks including continuity equation + quasi-Fermi + SRH/Auger
+    // Verify Stage ⑤ has 6 tracks including continuity-elim, continuity equation + quasi-Fermi + SRH/Auger
     await page.evaluate(() => {
       window.__APP_STORE__.setStage('recombination');
       window.__APP_STORE__.patchState({ zoomScale: 0.20, emergenceT: 1.0, emergencePlaying: false });
     });
     await sleep(220);
     const s5Tracks = await page.$$eval('.tactile-branch-btn', (els) => els.length);
-    assert(s5Tracks === 5, `Expected 5 tracks on Stage 5 recombination, got ${s5Tracks}`);
+    assert(s5Tracks === 6, `Expected 6 tracks on Stage 5 recombination, got ${s5Tracks}`);
     await page.click('.tactile-branch-btn[data-track-id="continuity"]');
     await sleep(250);
     await page.screenshot({ path: path.join(SCRATCH_DIR, 'v7_stage5_continuity_tracks.png') });
@@ -646,8 +663,181 @@ async function main() {
     const afterBack = await page.$$eval('.inline-bracket', (els) => els.length);
     assert(beforeBack >= 2 && afterBack === beforeBack - 1, `Expected #btn-dive-back to fold 1 level (${beforeBack} -> ${afterBack})`);
 
+    // 11. v8.0 Extreme/Key Parameter Live DOM Checks
+    // 11a. Stage ⑤ tauN_us = 0.1 μs (unclamped)
+    await page.evaluate(() => {
+      window.__APP_STORE__.setStage('recombination');
+      window.__APP_STORE__.updateParam('tauN_us', 0.1);
+      window.__APP_STORE__.patchState({ zoomScale: 0.52, emergenceT: 1.0, emergencePlaying: false });
+    });
+    await sleep(250);
+    const tauCheck = await page.evaluate(() => window.__APP_STORE__.getSnapshot().recomb.tauEff_us);
+    assert(Math.abs(tauCheck - 0.1) < 1e-6, `Expected Stage 5 tauEff_us = 0.1, got ${tauCheck}`);
+
+    // 11b. Stage ⑦ BJT Vbe = 0.78 V (monotonic growth, no plateau)
+    await page.evaluate(() => {
+      window.__APP_STORE__.setStage('bjt');
+      window.__APP_STORE__.updateParam('Vbe', 0.68);
+      window.__APP_STORE__.patchState({ zoomScale: 0.50, emergenceT: 1.0, emergencePlaying: false });
+    });
+    await sleep(200);
+    const icLow = await page.evaluate(() => window.__APP_STORE__.getSnapshot().bjt.Ic_mA);
+    await page.evaluate(() => window.__APP_STORE__.updateParam('Vbe', 0.78));
+    await sleep(200);
+    const icHigh = await page.evaluate(() => window.__APP_STORE__.getSnapshot().bjt.Ic_mA);
+    assert(icHigh > icLow * 2, `Expected BJT Ic to grow sharply from Vbe=0.68 (${icLow}) to 0.78 (${icHigh})`);
+
+    // 11c. Stage ⑫ MOSFET Vgs = 3.6 V + Transfer curve toggle
+    await page.evaluate(() => {
+      window.__APP_STORE__.setStage('mosfet');
+      window.__APP_STORE__.updateParam('Vgs', 3.6);
+      window.__APP_STORE__.updateParam('Vds', 2.2);
+      window.__APP_STORE__.patchState({ zoomScale: 0.48, emergenceT: 1.0, emergencePlaying: false });
+    });
+    await sleep(280);
+    const mosfetCheck = await page.evaluate(() => {
+      const m = window.__APP_STORE__.getSnapshot().mosfet;
+      return { id: m.Id_mA, gm: m.gm_mS, hasToggle: Boolean(document.querySelector('[data-fet-mode="transfer"]')) };
+    });
+    assert(mosfetCheck.id > 5.0 && mosfetCheck.gm > 1.0 && mosfetCheck.hasToggle, `MOSFET check failed: ${JSON.stringify(mosfetCheck)}`);
+    await page.click('[data-fet-mode="transfer"]');
+    await sleep(200);
+
+    // 11d. Stage ⑬ Solar Cell T = 200 K -> FF < 100%
+    await page.evaluate(() => {
+      window.__APP_STORE__.setStage('solar');
+      window.__APP_STORE__.updateParam('T', 200);
+      window.__APP_STORE__.updateParam('lightFlux', 0.85);
+      window.__APP_STORE__.patchState({ zoomScale: 0.50, emergenceT: 1.0, emergencePlaying: false });
+    });
+    await sleep(250);
+    const solar200 = await page.evaluate(() => {
+      const sc = window.__APP_STORE__.getSnapshot().solar;
+      return { Voc: sc.Voc_V, FF: sc.FF, theme: document.documentElement.dataset.theme };
+    });
+    assert(solar200.FF > 0 && solar200.FF < 1.0 && solar200.theme === 'light', `Solar 200K check failed: ${JSON.stringify(solar200)}`);
+
+    // 11e. Cross-stage 6-Bridge jump + tactile-origin-btn + full context restoration (.crumb-back)
+    await page.evaluate(() => {
+      window.__APP_STORE__.setStage('pn', 1.0);
+      window.__APP_STORE__.updateParam('Na', 9e15);
+      window.__APP_STORE__.updateParam('Vbias', 0.32);
+      window.__APP_STORE__.patchState({ zoomScale: 0.20, emergenceT: 1.0, emergencePlaying: false });
+    });
+    await sleep(260);
+    await page.click('.ouro-bridge-pill[data-bridge-id="mass-action"]');
+    await sleep(200);
+    // Hover and click origin button from a symbol in PN vd-derive track
+    const pnHasOrigin = await page.evaluate(async () => {
+      const el = document.querySelector('[data-token-id="ni"]');
+      return Boolean(el);
+    });
+    await page.evaluate(() => {
+      const s = window.__APP_STORE__;
+      s.jumpWithContext(
+        'lattice',
+        '溯源本征浓度',
+        { trackIndex: 0, stepIndex: 1, expandedSymbols: [], label: '⑥ PN 结 · 内建电势' },
+        { trackIndex: 0, stepIndex: 3, zoomScale: 0.20, emergenceT: 1.0 }
+      );
+    });
+    await sleep(260);
+    const jumpedCheck = await page.evaluate(() => ({
+      stage: window.__APP_STORE__.getState().stage,
+      hasReturnBtn: Boolean(document.querySelector('#dive-breadcrumbs .crumb-back')),
+    }));
+    assert(jumpedCheck.stage === 'lattice' && jumpedCheck.hasReturnBtn, `Context jump failed: ${JSON.stringify(jumpedCheck)} (pnHasOrigin=${pnHasOrigin})`);
+    await page.click('#dive-breadcrumbs .crumb-back');
+    await sleep(260);
+    const restoredCheck = await page.evaluate(() => ({
+      stage: window.__APP_STORE__.getState().stage,
+      Na: window.__APP_STORE__.getState().params.Na,
+      Vbias: window.__APP_STORE__.getState().params.Vbias,
+    }));
+    assert(
+      restoredCheck.stage === 'pn' && restoredCheck.Na === 9e15 && Math.abs(restoredCheck.Vbias - 0.32) < 1e-6,
+      `Context restore failed: ${JSON.stringify(restoredCheck)}`
+    );
+
+    // 12. Multi-viewport checks (1280x760 and 1024x720, dark & light)
+    for (const vp of [
+      { width: 1280, height: 760 },
+      { width: 1024, height: 720 },
+    ]) {
+      await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1 });
+      for (const [sid, lamp] of [
+        ['transport', false],
+        ['recombination', true],
+        ['pn', false],
+        ['mosfet', false],
+      ]) {
+        await page.evaluate(({ id, isLit }) => {
+          window.__APP_STORE__.setStage(id, 1.0);
+          window.__APP_STORE__.patchState({ zoomScale: 0.50, emergenceT: 1.0, emergencePlaying: false, lampOn: isLit });
+        }, { id: sid, isLit: lamp });
+        await sleep(200);
+        const vpRes = await page.evaluate(() => ({
+          kErr: document.querySelectorAll('.katex-error').length,
+          theme: document.documentElement.dataset.theme,
+          overflowX: document.documentElement.scrollWidth > window.innerWidth + 2,
+          hasNan: /\bNaN\b/.test(document.body.innerText),
+        }));
+        assert(vpRes.kErr === 0 && !vpRes.hasNan && !vpRes.overflowX, `Viewport ${vp.width}x${vp.height} fail on ${sid}: ${JSON.stringify(vpRes)}`);
+        assert(vpRes.theme === (lamp ? 'light' : 'dark'), `Theme mismatch on ${sid}`);
+      }
+    }
+
+    // 13. Capture clean 1440x900 settled screenshots of ALL 13 stages into .verify-artifacts & Artifact Dir
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
+    const artifactDir = process.env.USERPROFILE
+      ? path.join(process.env.USERPROFILE, '.gemini', 'antigravity', 'brain', '4be5b201-be84-4054-bef0-9e3b3b04b721')
+      : null;
+    if (artifactDir && fs.existsSync(artifactDir)) {
+      fs.mkdirSync(artifactDir, { recursive: true });
+    }
+    const stageShots = [
+      { id: 'lattice', file: 'v8_stage_01_lattice.png', zoom: 0.55 },
+      { id: 'doping', file: 'v8_stage_02_doping.png', zoom: 0.55 },
+      { id: 'drift', file: 'v8_stage_03_drift.png', zoom: 0.55 },
+      { id: 'transport', file: 'v8_stage_04_transport.png', zoom: 0.55 },
+      { id: 'recombination', file: 'v8_stage_05_recombination.png', zoom: 0.52 },
+      { id: 'pn', file: 'v8_stage_06_pn.png', zoom: 0.50 },
+      { id: 'bjt', file: 'v8_stage_07_bjt.png', zoom: 0.50 },
+      { id: 'ms', file: 'v8_stage_08_ms.png', zoom: 0.50 },
+      { id: 'jfet', file: 'v8_stage_09_jfet.png', zoom: 0.50 },
+      { id: 'mesfet', file: 'v8_stage_10_mesfet.png', zoom: 0.50 },
+      { id: 'mos', file: 'v8_stage_11_mos.png', zoom: 0.52 },
+      { id: 'mosfet', file: 'v8_stage_12_mosfet.png', zoom: 0.48 },
+      { id: 'solar', file: 'v8_stage_13_solar.png', zoom: 0.50 },
+    ];
+    for (const sh of stageShots) {
+      await page.evaluate(({ id, z }) => {
+        window.__APP_STORE__.setStage(id, 1.0);
+        if (id === 'mosfet') {
+          window.__APP_STORE__.updateParam('Vgs', 2.8);
+          window.__APP_STORE__.updateParam('Vds', 2.2);
+          window.__APP_STORE__.patchState({ zCut: 0.35 });
+        }
+        if (id === 'recombination') {
+          window.__APP_STORE__.updateParam('tauN_us', 1.0);
+        }
+        if (id === 'solar') {
+          window.__APP_STORE__.updateParam('T', 300);
+          window.__APP_STORE__.updateParam('lightFlux', 0.85);
+        }
+        window.__APP_STORE__.patchState({ zoomScale: z, emergenceT: 1.0, emergencePlaying: false, deviceGrowth: 1 });
+      }, { id: sh.id, z: sh.zoom });
+      await sleep(360);
+      const localPath = path.join(SCRATCH_DIR, sh.file);
+      await page.screenshot({ path: localPath });
+      if (artifactDir && fs.existsSync(artifactDir)) {
+        fs.copyFileSync(localPath, path.join(artifactDir, sh.file));
+      }
+      console.log(`CAPTURED: [ARTIFACT_DIR]/${sh.file}`);
+    }
+
     assert(errors.length === 0, `Runtime errors detected:\n${errors.join('\n')}`);
-    console.log('ALL_V7_1_UI_CHECKS_PASSED');
+    console.log('ALL_V8_0_UI_CHECKS_PASSED');
   } finally {
     if (browser) await browser.close().catch(() => {});
     server.kill();

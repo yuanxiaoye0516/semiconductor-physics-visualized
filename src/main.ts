@@ -15,10 +15,11 @@ import type { PhysicsSnapshot } from './physics/snapshot';
 import { getStageConfig } from './state/stages';
 import { AppStore } from './state/store';
 import type { AppState } from './state/types';
+import { getTactileSpec } from './math/tactileAlgebra';
 import { SiliconWorld3D } from './world3d/SiliconWorld3D';
 
 function bootstrap(): void {
-  const store = new AppStore('transport');
+  const store = new AppStore('lattice');
 
   // DOM References (Unified Fullscreen World)
   const viewport3d = document.getElementById('viewport-3d')!;
@@ -31,6 +32,8 @@ function bootstrap(): void {
   const btnToggleGhost = document.getElementById('btn-toggle-ghost')!;
 
   const btnOuroboros = document.getElementById('btn-ouroboros')!;
+  const btnQuickDiffusion = document.getElementById('btn-quick-diffusion')!;
+  const modelBadgesStrip = document.getElementById('model-badges-strip')!;
   const activeStageBadge = document.getElementById('active-stage-badge')!;
   const stageBridgeWhisper = document.getElementById('stage-bridge-whisper')!;
   const diveBreadcrumbs = document.getElementById('dive-breadcrumbs')!;
@@ -89,6 +92,33 @@ function bootstrap(): void {
       store.setStage(targetStage);
       store.patchState({ zoomScale: 0.20, emergenceT: 1.0, emergencePlaying: false });
     },
+    onJumpWithContext: (targetStage, label, ctx, target) => {
+      let trackIdx = 0;
+      let stepIdx = 0;
+      if (target?.trackId) {
+        const spec = getTactileSpec(targetStage);
+        const foundT = spec.tracks.findIndex((tr) => tr.id === target.trackId);
+        if (foundT >= 0) {
+          trackIdx = foundT;
+          if (target.stepId) {
+            const foundS = spec.tracks[foundT].steps.findIndex((st) => st.id === target.stepId);
+            if (foundS >= 0) stepIdx = foundS;
+          }
+        }
+      }
+      store.jumpWithContext(targetStage, label, ctx, {
+        trackIndex: trackIdx,
+        stepIndex: stepIdx,
+        zoomScale: 0.20,
+        emergenceT: 1.0,
+      });
+    },
+    onReturnHistory: () => {
+      store.popLearningContext();
+    },
+    onConsumePendingTarget: () => {
+      store.clearPendingJumpTarget();
+    },
     onDiveToPhysicalScene: (symbolId) => {
       const node = getSymbolNode(symbolId);
       const st = store.getState();
@@ -130,7 +160,16 @@ function bootstrap(): void {
     onContactChange: (p) => store.setContactProgress(p),
     onGrowthChange: (g) => store.setDeviceGrowth(g),
     onStageMutate: (st) => store.evolveToStage(st),
-    onToggleBalance: () => store.updateParam('equilibriumBalance', !store.getState().params.equilibriumBalance),
+    onToggleBalance: () => {
+      const order: ('pure-diffusion' | 'competition' | 'equilibrium')[] = [
+        'pure-diffusion',
+        'competition',
+        'equilibrium',
+      ];
+      const cur = store.getState().params.transportMode ?? 'pure-diffusion';
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      store.updateParam('transportMode', next);
+    },
     onCycleDoping: () => {
       const order: ('n' | 'p' | 'compensated' | 'intrinsic')[] = ['n', 'p', 'compensated', 'intrinsic'];
       const cur = store.getState().params.dopingType;
@@ -145,6 +184,8 @@ function bootstrap(): void {
   let contactAnimPlaying = false;
   let lastRenderedStage = '';
   let lastDiveLen = -1;
+  let lastHistoryLen = -1;
+  let lastBadgesKey = '';
   let lastNarrative = '';
 
   const rebuildStageChrome = (state: AppState) => {
@@ -228,15 +269,40 @@ function bootstrap(): void {
     if (lastRenderedStage !== state.stage) {
       rebuildStageChrome(state);
     }
-    if (lastDiveLen !== state.diveStack.length) {
-      lastDiveLen = state.diveStack.length;
-      renderBreadcrumbs(state);
+    const badgesKey = snap.badges.map((b) => `${b.kind}:${b.label}`).join('|');
+    if (badgesKey !== lastBadgesKey) {
+      lastBadgesKey = badgesKey;
+      modelBadgesStrip.innerHTML = '';
+      for (const b of snap.badges) {
+        const chip = document.createElement('span');
+        chip.className = `model-badge model-badge-${b.kind}`;
+        chip.textContent = b.label;
+        chip.title = b.detail;
+        modelBadgesStrip.appendChild(chip);
+      }
     }
 
+    if (lastDiveLen !== state.diveStack.length || lastHistoryLen !== state.learningHistory.length) {
+      lastDiveLen = state.diveStack.length;
+      lastHistoryLen = state.learningHistory.length;
+      renderBreadcrumbs(state);
+      if (state.learningHistory.length > 0 && state.diveStack.length === 0) {
+        diveBreadcrumbs.classList.remove('hidden');
+        const lastCtx = state.learningHistory[state.learningHistory.length - 1];
+        const retBtn = document.createElement('button');
+        retBtn.type = 'button';
+        retBtn.className = 'crumb-back';
+        retBtn.textContent = `↩ 返回原推导现场：${lastCtx.label}`;
+        retBtn.addEventListener('click', () => store.popLearningContext());
+        diveBreadcrumbs.appendChild(retBtn);
+      }
+    }
     document.documentElement.dataset.theme = state.lampOn ? 'light' : 'dark';
     const inLattice = state.zoomScale >= 1.35;
     const inLawLayer = state.zoomScale < 0.32;
     const inMacro = !inLattice && !inLawLayer;
+
+    btnQuickDiffusion.classList.toggle('hidden', state.stage === 'transport' || inLawLayer);
 
     btnLamp.textContent = state.lampOn ? '☀ 光照激发' : '☾ 无光照';
     btnLamp.classList.toggle('active', state.lampOn);
@@ -382,6 +448,10 @@ function bootstrap(): void {
     const cur = store.getState().zoomScale;
     settleForScaleSwitch(cur < 0.32 ? 0.55 : 0.20);
   });
+  btnQuickDiffusion.addEventListener('click', () => {
+    store.setStage('transport');
+    store.patchState({ zoomScale: 0.55, emergenceT: 0.92, emergencePlaying: false });
+  });
   btnCloseOuroboros.addEventListener('click', () => ouroborosModal.classList.add('hidden'));
   ouroborosModal.addEventListener('click', (e) => {
     if (e.target === ouroborosModal) ouroborosModal.classList.add('hidden');
@@ -451,6 +521,13 @@ function bootstrap(): void {
           store.patchState({ growthPlaying: false });
         }
       }
+    }
+
+    // Live transient evolution clock for Stage V (uniform optical growth / post-lamp decay)
+    if (st.stage === 'recombination' && st.params.recombMode === 'transient' && st.emergencePlaying) {
+      const tMax = Math.max(0.5, st.params.tauN_us * 4.5);
+      const nextT = (st.params.recombTime_us + dt * 1.1) % (tMax + 0.01);
+      store.updateParam('recombTime_us', Number(Math.min(tMax, nextT).toFixed(3)));
     }
 
     const latest = store.getState();

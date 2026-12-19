@@ -28,15 +28,26 @@
 
         <!-- Top-Left Minimal Anchor & In-Situ Dive Breadcrumbs -->
         <div class="hud-top-left">
-          <button
-            id="btn-ouroboros"
-            type="button"
-            class="ouro-pill"
-            title="拉远进入法则环，统一俯瞰十三幕演化与亲手公式推导（定量解析 / 对数缩放 / 示意动画）"
-          >
-            <span class="ouro-glyph">◎</span>
-            <span id="active-stage-badge">④ 随机碰撞如何变成扩散</span>
-          </button>
+          <div class="hud-anchor-row">
+            <button
+              id="btn-ouroboros"
+              type="button"
+              class="ouro-pill"
+              title="拉远进入法则环，统一俯瞰十三幕演化与亲手公式推导（定量解析 / 近似模型 / 概念示意）"
+            >
+              <span class="ouro-glyph">◎</span>
+              <span id="active-stage-badge">① 纯硅晶格·共价键与能带起源</span>
+            </button>
+            <button
+              id="btn-quick-diffusion"
+              type="button"
+              class="quick-jump-diff"
+              title="直接跳转至第 ④ 幕零场扩散推理现场"
+            >
+              ⚡ 直达 ④ 扩散
+            </button>
+          </div>
+          <div id="model-badges-strip" class="model-badges-strip"></div>
           <div id="stage-bridge-whisper" class="stage-bridge-whisper"></div>
           <div id="dive-breadcrumbs" class="dive-breadcrumbs hidden"></div>
         </div>

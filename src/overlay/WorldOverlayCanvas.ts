@@ -337,10 +337,10 @@ export class WorldOverlayCanvas {
             x: fx0 + fW * 0.48,
             y: botY + 13,
             fill: mutedColor,
-            'font-size': 9.5,
+            'font-size': 9.2,
             'text-anchor': 'middle',
           });
-          setSvgMathText(ncLbl, '积分➔N_c, N_v；开方得 2k_B T');
+          setSvgMathText(ncLbl, '∫g_c(E)f(E)dE = n₀；指数尾部系数记为 N_c, N_v');
           this.svg.append(fLbl, ncLbl);
         }
       }
@@ -741,7 +741,7 @@ export class WorldOverlayCanvas {
           el('line', { x1: sTop.x + 14, y1: midY + 3, x2: sTop.x + 28, y2: sBot.y, stroke: roles.hole, 'stroke-width': 1.2, opacity: srhFade, 'marker-end': 'url(#arrow-ivory)' })
         );
         const etLbl = el('text', { x: sTop.x + 106, y: midY + 4, fill: roles.fermi, 'font-size': 10, 'font-weight': 600, opacity: srhFade });
-        setSvgMathText(etLbl, '深能级复合中心 E_t（SRH 踏脚石 · 决定寿命 τ_n）');
+        setSvgMathText(etLbl, `深能级复合中心 E_t（SRH 踏脚石 · 决定寿命 ${snap.recomb.tauSymbol}）`);
         this.svg.appendChild(etLbl);
       }
     }
@@ -751,22 +751,20 @@ export class WorldOverlayCanvas {
       const planeTop = world.projectToScreen([state.probeU * dims.halfX, dims.halfY * 0.35, 0.2]);
       const planeBot = world.projectToScreen([state.probeU * dims.halfX, -dims.halfY * 0.25, 0.2]);
 
-      // Live Cross-Section Crossing Tally (seen right on the probe plane even before curves appear!)
-      if (state.stage === 'transport' && !state.params.equilibriumBalance && planeTop.visible && planeBot.visible) {
+      // Live Cross-Section Crossing Tally (100% genuine random-walk crossings, NO forced offset!)
+      if (state.stage === 'transport' && planeTop.visible && planeBot.visible) {
         const stats = world.getCrossingStats();
-        const diff = stats.rightCount - stats.leftCount;
+        const diff = stats.netCount;
+        const avgStr = `${stats.avgNetRatePerSec >= 0 ? '+' : ''}${stats.avgNetRatePerSec.toFixed(1)}/s`;
         const tallyTxt = el('text', {
           x: planeTop.x,
           y: planeBot.y + 42,
           fill: diff === 0 ? mutedColor : roles.donor,
-          'font-size': 11.5,
+          'font-size': 11,
           'font-weight': 600,
           'text-anchor': 'middle',
         });
-        tallyTxt.textContent =
-          diff === 0
-            ? `向右穿过 ${stats.rightCount} | 向左穿过 ${stats.leftCount} ➔ 净平衡 0`
-            : `向右穿过 ${stats.rightCount} | 向左穿过 ${stats.leftCount} ➔ 净${diff > 0 ? '向右' : '向左'} ${diff > 0 ? `+${diff}` : diff}`;
+        tallyTxt.textContent = `真实随机游走(${stats.windowSeconds.toFixed(0)}s窗)：右 ${stats.rightCount} | 左 ${stats.leftCount} · 净 ${diff >= 0 ? `+${diff}` : diff}（均率 ${avgStr}）`;
         this.svg.appendChild(tallyTxt);
       }
     }
@@ -870,7 +868,27 @@ export class WorldOverlayCanvas {
         }
 
         if (state.stage === 'transport' && state.params.equilibriumBalance && planeTop.visible && planeBot.visible) {
-          if (Math.abs(snap.probe.JnDiff) < 1e-12) {
+          // Project TRUE 3D +x direction onto screen so even camera rotation preserves physical arrow sign!
+          const pOrigin = world.projectToScreen([state.probeU * dims.halfX, dims.halfY * 0.6, 0.25]);
+          const pPlusX = world.projectToScreen([state.probeU * dims.halfX + 0.6, dims.halfY * 0.6, 0.25]);
+          const dpx = pPlusX.x - pOrigin.x;
+          const dpy = pPlusX.y - pOrigin.y;
+          const dLen = Math.hypot(dpx, dpy) || 1;
+          const txX = dpx / dLen;
+          const txY = dpy / dLen;
+
+          if (snap.transport.illuminatedNonEquilibrium) {
+            const netTxt = el('text', {
+              x: planeTop.x,
+              y: planeBot.y + 18,
+              fill: roles.hole,
+              'font-size': 11.5,
+              'font-weight': 600,
+              'text-anchor': 'middle',
+            });
+            setSvgMathText(netTxt, `⚠ 光照已打破热平衡（np > n_i²，J_n = ${snap.probe.Jtotal.toFixed(1)} A/cm²）`);
+            this.svg.appendChild(netTxt);
+          } else if (Math.abs(snap.probe.JnDiff) < 1e-12 && Math.abs(snap.probe.JnDrift) < 1e-12) {
             const netTxt = el('text', {
               x: planeTop.x,
               y: planeBot.y + 18,
@@ -883,45 +901,51 @@ export class WorldOverlayCanvas {
             this.svg.appendChild(netTxt);
           } else {
             const len = 54;
-            // Opposing drift vs diffusion currents cancelling to zero
+            const driftSign = snap.probe.JnDrift >= 0 ? 1 : -1;
+            const diffSign = snap.probe.JnDiff >= 0 ? 1 : -1;
+            const dxDr = driftSign * txX * len;
+            const dyDr = driftSign * txY * len;
+            const dxDf = diffSign * txX * len;
+            const dyDf = diffSign * txY * len;
+            // Drive arrow directions strictly by the REAL signed values of JnDrift and JnDiff!
             this.svg.appendChild(
               el('line', {
                 x1: planeTop.x,
                 y1: planeTop.y,
-                x2: planeTop.x - len,
-                y2: planeTop.y,
+                x2: planeTop.x + dxDr,
+                y2: planeTop.y + dyDr,
                 stroke: roles.field,
                 'stroke-width': 2.4,
                 'marker-end': 'url(#arrow-field)',
               })
             );
             const drTxt = el('text', {
-              x: planeTop.x - len - 8,
-              y: planeTop.y + 4,
+              x: planeTop.x + dxDr + (dxDr >= 0 ? 8 : -8),
+              y: planeTop.y + dyDr + 4,
               fill: roles.field,
               'font-size': 11,
-              'text-anchor': 'end',
+              'text-anchor': dxDr >= 0 ? 'start' : 'end',
             });
-            setSvgMathText(drTxt, '漂移电流 qn₀μ_nℰ');
+            setSvgMathText(drTxt, `漂移 J_n,drift (${snap.probe.JnDrift >= 0 ? '+' : ''}${snap.probe.JnDrift.toFixed(1)})`);
             this.svg.appendChild(
               el('line', {
                 x1: planeTop.x,
                 y1: planeTop.y + 24,
-                x2: planeTop.x + len,
-                y2: planeTop.y + 24,
+                x2: planeTop.x + dxDf,
+                y2: planeTop.y + 24 + dyDf,
                 stroke: roles.electron,
                 'stroke-width': 2.4,
                 'marker-end': 'url(#arrow-electron)',
               })
             );
             const dfTxt = el('text', {
-              x: planeTop.x + len + 8,
-              y: planeTop.y + 28,
+              x: planeTop.x + dxDf + (dxDf >= 0 ? 8 : -8),
+              y: planeTop.y + 24 + dyDf + 4,
               fill: roles.electron,
               'font-size': 11,
-              'text-anchor': 'start',
+              'text-anchor': dxDf >= 0 ? 'start' : 'end',
             });
-            setSvgMathText(dfTxt, '扩散电流 qD_n dn₀/dx');
+            setSvgMathText(dfTxt, `扩散 J_n,diff (${snap.probe.JnDiff >= 0 ? '+' : ''}${snap.probe.JnDiff.toFixed(1)})`);
             const netTxt = el('text', {
               x: planeTop.x,
               y: planeBot.y + 18,
@@ -930,32 +954,42 @@ export class WorldOverlayCanvas {
               'font-weight': 600,
               'text-anchor': 'middle',
             });
-            setSvgMathText(netTxt, '平衡对消 = 0 ⇒ D_n=(k_BT/q)μ_n');
+            setSvgMathText(netTxt, '暗态热平衡对消 = 0 ⇒ D_n = (k_BT/q)μ_n');
             this.svg.append(drTxt, dfTxt, netTxt);
           }
         } else if (Math.abs(snap.probe.dnDx) > 1e10 && planeTop.visible && planeBot.visible) {
-          const snDir = snap.probe.Sn >= 0 ? 1 : -1;
-          const jnDir = snap.probe.JnDiff >= 0 ? 1 : -1;
+          const pOrigin = world.projectToScreen([state.probeU * dims.halfX, dims.halfY * 0.6, 0.25]);
+          const pPlusX = world.projectToScreen([state.probeU * dims.halfX + 0.6, dims.halfY * 0.6, 0.25]);
+          const dpx = pPlusX.x - pOrigin.x;
+          const dpy = pPlusX.y - pOrigin.y;
+          const dLen = Math.hypot(dpx, dpy) || 1;
+          const txX = dpx / dLen;
+          const txY = dpy / dLen;
+          const snSign = snap.probe.Sn >= 0 ? 1 : -1;
+          const jnSign = snap.probe.JnDiff >= 0 ? 1 : -1;
           const len = 58;
+          const snDx = snSign * txX * len;
+          const snDy = snSign * txY * len;
 
           this.svg.appendChild(
             el('line', {
               x1: planeTop.x,
               y1: planeTop.y,
-              x2: planeTop.x + snDir * len,
-              y2: planeTop.y,
+              x2: planeTop.x + snDx,
+              y2: planeTop.y + snDy,
               stroke: roles.donor,
               'stroke-width': 2.4,
+              'stroke-dasharray': '5 3',
               'marker-end': 'url(#arrow-donor)',
             })
           );
           const snTxt = el('text', {
-            x: planeTop.x + snDir * (len + 8),
-            y: planeTop.y + 4,
+            x: planeTop.x + snDx + (snDx >= 0 ? 8 : -8),
+            y: planeTop.y + snDy + 4,
             fill: roles.donor,
             'font-size': 11.5,
             'font-weight': 600,
-            'text-anchor': snDir > 0 ? 'start' : 'end',
+            'text-anchor': snDx >= 0 ? 'start' : 'end',
             'paint-order': 'stroke',
             stroke: state.lampOn ? 'rgba(237, 232, 223, 0.92)' : 'rgba(18, 19, 22, 0.82)',
             'stroke-width': 3.5,
@@ -964,24 +998,26 @@ export class WorldOverlayCanvas {
           this.svg.appendChild(snTxt);
 
           if (t >= 0.65) {
+            const jnDx = jnSign * txX * len;
+            const jnDy = jnSign * txY * len;
             this.svg.appendChild(
               el('line', {
                 x1: planeBot.x,
                 y1: planeBot.y,
-                x2: planeBot.x + jnDir * len,
-                y2: planeBot.y,
+                x2: planeBot.x + jnDx,
+                y2: planeBot.y + jnDy,
                 stroke: roles.electron,
                 'stroke-width': 2.6,
                 'marker-end': 'url(#arrow-electron)',
               })
             );
             const jnTxt = el('text', {
-              x: planeBot.x + jnDir * (len + 8),
-              y: planeBot.y + 4,
+              x: planeBot.x + jnDx + (jnDx >= 0 ? 8 : -8),
+              y: planeBot.y + jnDy + 4,
               fill: roles.electron,
               'font-size': 11.5,
               'font-weight': 600,
-              'text-anchor': jnDir > 0 ? 'start' : 'end',
+              'text-anchor': jnDx >= 0 ? 'start' : 'end',
               'paint-order': 'stroke',
               stroke: state.lampOn ? 'rgba(237, 232, 223, 0.92)' : 'rgba(18, 19, 22, 0.82)',
               'stroke-width': 3.5,
@@ -1010,6 +1046,47 @@ export class WorldOverlayCanvas {
             'stroke-dasharray': '4 3',
           })
         );
+        // Dynamic |Q_n(V)| trapezoid schematic showing change-of-variable integration over channel potential V
+        if (mf.qnVTrapezoid && mf.qnVTrapezoid.length >= 2) {
+          const boxX = drnTop.x + 18;
+          const boxY = Math.max(96, srcTop.y - 84);
+          const boxW = 92;
+          const boxH = 50;
+          const maxQ = Math.max(0.05, ...mf.qnVTrapezoid.map((q) => q.Qn_uCcm2));
+          const maxV = Math.max(0.1, mf.qnVTrapezoid[mf.qnVTrapezoid.length - 1].V);
+          const polyPts = [
+            `${boxX},${boxY + boxH}`,
+            ...mf.qnVTrapezoid.map(
+              (pt) => `${(boxX + (pt.V / maxV) * boxW).toFixed(1)},${(boxY + boxH - (pt.Qn_uCcm2 / maxQ) * (boxH - 8)).toFixed(1)}`
+            ),
+            `${boxX + boxW},${boxY + boxH}`,
+          ].join(' ');
+          this.svg.appendChild(
+            el('polygon', {
+              points: polyPts,
+              fill: state.lampOn ? 'rgba(158, 110, 36, 0.18)' : 'rgba(200, 155, 84, 0.18)',
+              stroke: roles.electron,
+              'stroke-width': 1.2,
+            })
+          );
+          const trapLbl = el('text', {
+            x: boxX + boxW * 0.5,
+            y: boxY - 4,
+            fill: inkColor,
+            'font-size': 9.2,
+            'text-anchor': 'middle',
+          });
+          setSvgMathText(trapLbl, '换元 |Q_n(V)| 梯形面积');
+          const vAxisLbl = el('text', {
+            x: boxX + boxW,
+            y: boxY + boxH + 10,
+            fill: mutedColor,
+            'font-size': 8.5,
+            'text-anchor': 'end',
+          });
+          setSvgMathText(vAxisLbl, `V ∈ [0, ${maxV.toFixed(2)}V]`);
+          this.svg.append(trapLbl, vAxisLbl);
+        }
       }
     }
 

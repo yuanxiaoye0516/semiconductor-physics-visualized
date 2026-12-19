@@ -49,6 +49,14 @@ interface RingCoord {
 
 export interface LawContinuumCallbacks {
   onSelectStage: (stage: StageId) => void;
+  onJumpWithContext?: (
+    targetStage: StageId,
+    label: string,
+    ctx: { trackIndex: number; stepIndex: number; expandedSymbols: string[] },
+    target?: { trackId?: string; stepId?: string }
+  ) => void;
+  onReturnHistory?: () => void;
+  onConsumePendingTarget?: () => void;
   onDiveToPhysicalScene: (symbolId: string) => void;
   onExitRingToCrystal?: () => void;
 }
@@ -254,11 +262,13 @@ export class LawContinuumLayer {
 
     const text = document.createElement('span');
     text.className = 'tactile-whisper-text';
-    renderRichText(text, `${node.nameZh} · ${node.evaluate(snap)} — ${node.intuition}`);
+    const unitTag = node.unit ? ` [${node.unit}]` : '';
+    const validTag = node.validity ? `（${node.validity}）` : '';
+    renderRichText(text, `${node.nameZh}${unitTag} · ${node.evaluate(snap)} — ${node.intuition}${validTag}`);
 
     this.whisperEl.append(symBadge, text);
 
-    // Upstream origin traceability button (jump backward to birth stage)
+    // Upstream origin traceability button (preserves full learning scene in history stack!)
     const originStage = SYMBOL_ORIGIN_STAGE[symbolId];
     if (originStage && originStage !== state.stage) {
       const oCfg = getStageConfig(originStage);
@@ -267,17 +277,29 @@ export class LawContinuumLayer {
       originBtn.className = 'tactile-origin-btn';
       originBtn.dataset.originStage = originStage;
       originBtn.textContent = `↖ 溯源 ${oCfg.num}`;
-      originBtn.title = `跳回 ${oCfg.num} ${oCfg.shortTitle} 查看推导来源`;
+      originBtn.title = `跳回 ${oCfg.num} ${oCfg.shortTitle} 查看推导来源（可一键原样返回）`;
       guardFormulaButton(originBtn);
       originBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
       originBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.callbacks.onSelectStage(originStage);
+        if (this.callbacks.onJumpWithContext) {
+          this.callbacks.onJumpWithContext(
+            originStage,
+            `${getStageConfig(state.stage).num} · ${node.nameZh}`,
+            {
+              trackIndex: this.activeTrackIdx,
+              stepIndex: this.activeStepIdx,
+              expandedSymbols: [...this.sideExpanded],
+            }
+          );
+        } else {
+          this.callbacks.onSelectStage(originStage);
+        }
       });
       this.whisperEl.appendChild(originBtn);
     }
 
-    // Downstream traceability buttons (jump forward to powered stages)
+    // Downstream traceability buttons (preserves full learning scene in history stack!)
     const downstream = (SYMBOL_DOWNSTREAM_STAGES[symbolId] ?? []).filter((d) => d !== state.stage).slice(0, 3);
     for (const dst of downstream) {
       const dCfg = getStageConfig(dst);
@@ -286,12 +308,24 @@ export class LawContinuumLayer {
       downBtn.className = 'tactile-downstream-btn';
       downBtn.dataset.downstreamStage = dst;
       downBtn.textContent = `↘ 通向 ${dCfg.num}`;
-      downBtn.title = `沿着此符号前往 ${dCfg.num} ${dCfg.shortTitle}`;
+      downBtn.title = `沿着此符号前往 ${dCfg.num} ${dCfg.shortTitle}（可一键原样返回）`;
       guardFormulaButton(downBtn);
       downBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
       downBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.callbacks.onSelectStage(dst);
+        if (this.callbacks.onJumpWithContext) {
+          this.callbacks.onJumpWithContext(
+            dst,
+            `${getStageConfig(state.stage).num} · ${node.nameZh}`,
+            {
+              trackIndex: this.activeTrackIdx,
+              stepIndex: this.activeStepIdx,
+              expandedSymbols: [...this.sideExpanded],
+            }
+          );
+        } else {
+          this.callbacks.onSelectStage(dst);
+        }
       });
       this.whisperEl.appendChild(downBtn);
     }
@@ -442,8 +476,15 @@ export class LawContinuumLayer {
 
         const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
 
-        if (inter?.type === 'unfold' && isSource) {
-          // Always advance cleanly on click OR pull — zero dead zone between 8px and 16px!
+        if (
+          (inter?.type === 'unfold' ||
+            inter?.type === 'eliminate' ||
+            inter?.type === 'boundary' ||
+            inter?.type === 'approx' ||
+            inter?.type === 'integrate' ||
+            inter?.type === 'convert') &&
+          isSource
+        ) {
           this.advanceStep(state.stage, snap, state, width, height);
           return;
         }
@@ -1028,10 +1069,60 @@ export class LawContinuumLayer {
     renderRichText(titleEl, spec.title);
     metaTop.appendChild(titleEl);
 
+    if (state.learningHistory.length > 0 && this.callbacks.onReturnHistory) {
+      const lastCtx = state.learningHistory[state.learningHistory.length - 1];
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'tactile-history-back-btn';
+      backBtn.dataset.historyReturn = 'true';
+      backBtn.textContent = `↩ 返回原推导现场：${lastCtx.label}`;
+      guardFormulaButton(backBtn);
+      backBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      backBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.callbacks.onReturnHistory?.();
+      });
+      metaTop.appendChild(backBtn);
+    }
+
     const eqEl = document.createElement('div');
     eqEl.className = 'tactile-equation';
     for (const node of step.tokens) {
       eqEl.appendChild(this.buildNodeEl(node, step, state, snap, width, height));
+    }
+
+    // Explicit interactive pill for new algebraic step operations (eliminate / boundary / approx / integrate / convert)
+    if (
+      step.interaction &&
+      (step.interaction.type === 'eliminate' ||
+        step.interaction.type === 'boundary' ||
+        step.interaction.type === 'approx' ||
+        step.interaction.type === 'integrate' ||
+        step.interaction.type === 'convert') &&
+      this.activeStepIdx < track.steps.length - 1
+    ) {
+      const actionPill = document.createElement('button');
+      actionPill.type = 'button';
+      actionPill.className = 'tactile-action-pill';
+      actionPill.dataset.actionType = step.interaction.type;
+      const lbl =
+        step.interaction.type === 'eliminate'
+          ? `⊘ 消去此项：${step.interaction.conditionLabel}`
+          : step.interaction.type === 'boundary'
+            ? `⊢ 代入边界：${step.interaction.label}`
+            : step.interaction.type === 'approx'
+              ? `≈ 采用近似：${step.interaction.label}`
+              : step.interaction.type === 'integrate'
+                ? `∫ 执行积分：${step.interaction.label}`
+                : `⇄ 等价转换：${step.interaction.label}`;
+      actionPill.textContent = lbl;
+      guardFormulaButton(actionPill);
+      actionPill.addEventListener('pointerdown', (e) => e.stopPropagation());
+      actionPill.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.advanceStep(state.stage, snap, state, width, height);
+      });
+      metaTop.appendChild(actionPill);
     }
 
     const whisper = document.createElement('div');
@@ -1198,7 +1289,21 @@ export class LawContinuumLayer {
           jb.textContent = `${cfg.num} ${cfg.shortTitle.split(/[·（]/)[0].trim()}`;
           jb.addEventListener('click', (e) => {
             e.stopPropagation();
-            this.callbacks.onSelectStage(sid);
+            const tgt = activeBr.targets[sid];
+            if (this.callbacks.onJumpWithContext) {
+              this.callbacks.onJumpWithContext(
+                sid,
+                `${getStageConfig(state.stage).num} · 桥梁「${activeBr.name}」`,
+                {
+                  trackIndex: this.activeTrackIdx,
+                  stepIndex: this.activeStepIdx,
+                  expandedSymbols: [...this.sideExpanded],
+                },
+                tgt ? { trackId: tgt.trackId, stepId: tgt.stepId } : undefined
+              );
+            } else {
+              this.callbacks.onSelectStage(sid);
+            }
           });
           jumps.appendChild(jb);
         }
@@ -1235,6 +1340,24 @@ export class LawContinuumLayer {
       this.activeStepIdx = 0;
       this.activeSymbolId = null;
       this.sideExpanded.clear();
+    }
+
+    // Consume one-shot direct track/step/expandedSymbols target (from 6-Bridge jumps or history stack restore!)
+    if (
+      state.targetTrackIndex !== null ||
+      state.targetStepIndex !== null ||
+      state.targetExpandedSymbols !== null
+    ) {
+      const spec = getTactileSpec(state.stage);
+      const tIdx = Math.max(0, Math.min(spec.tracks.length - 1, state.targetTrackIndex ?? this.activeTrackIdx));
+      const tr = spec.tracks[tIdx];
+      const sIdx = Math.max(0, Math.min(tr.steps.length - 1, state.targetStepIndex ?? 0));
+      this.activeTrackIdx = tIdx;
+      this.activeStepIdx = sIdx;
+      if (state.targetExpandedSymbols !== null) {
+        this.sideExpanded = new Set(state.targetExpandedSymbols);
+      }
+      this.callbacks.onConsumePendingTarget?.();
     }
 
     const mountKey = `${state.stage}:${this.activeTrackIdx}:${this.activeStepIdx}:${state.lampOn ? 'L' : 'D'}:${width}x${height}`;

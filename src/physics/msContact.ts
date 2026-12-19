@@ -4,15 +4,19 @@ import { solveEquilibriumCarriers } from './silicon';
 export interface MSContactResult {
   phiM: number; // Metal work function (eV)
   phiS: number; // Semiconductor work function (eV)
-  phiBn: number; // N-type Schottky barrier height q*phi_Bn (eV)
-  phiBp: number; // P-type Schottky barrier height Eg - phi_Bn (eV)
+  phiBnIdeal: number; // Ideal Schottky-Mott barrier phi_m - chi_Si (V / eV)
+  phiBn: number; // Pinned N-type Schottky barrier height phi_Bn (V / eV)
+  phiBp: number; // P-type Schottky barrier height Eg/q - phi_Bn (exact complementarity!)
   pinningS: number; // Fermi-level pinning factor S = d(phiBn)/d(phiM)
-  Vd: number; // Built-in potential (V)
+  Vd: number; // Built-in potential phi_Bn - (E_c - E_F)/q (V); <0 => accumulation
   Nd: number;
   V: number;
   W_um: number;
   Emax_kVcm: number;
-  tunnelingFactor: number; // 0 (pure thermionic) -> 1 (ohmic field-emission tunneling)
+  E00_meV: number; // Characteristic tunneling energy E_00 (meV)
+  E00OverKT: number; // E_00 / (k_B T) determines TE (<0.5) / TFE (0.5..5) / FE (>5)
+  transportMechanism: 'TE' | 'TFE' | 'FE' | 'accumulation';
+  tunnelingFactor: number; // 0 (pure thermionic) -> 1 (field-emission tunneling)
   contactType: 'schottky' | 'tunneling-ohmic' | 'accumulation-ohmic';
   J_mAcm2: number;
   u: number[];
@@ -32,8 +36,13 @@ export interface MSContactResult {
 
 /**
  * Metal - n-type Silicon contact solver.
- * Smoothly connects Schottky thermionic emission, heavy-doping tunneling ohmic contact,
- * and low-work-function accumulation ohmic contact.
+ * References: Liu Enke 8th Ed. Ch. 7 (§7.1–7.3, p. 189–196); Meng Qingju 2nd Ed. Ch. 4 §4.1 (p. 155).
+ *
+ * Key invariants:
+ *  - Distinguishes ideal Schottky-Mott barrier, Bardeen pinned barrier, and built-in potential V_D
+ *  - Exact complementarity: phi_Bn + phi_Bp === E_g / q (no independent 0.05 V floor!)
+ *  - Accumulation contact (phi_m < phi_s, V_D < 0): psi(0) > 0, E_c bends DOWNWARD, n(0) > N_D
+ *  - Transport regime determined jointly by E_00 / (k_B T) and barrier height phi_Bn
  */
 export function solveMSContact(
   phiM: number,
@@ -48,45 +57,61 @@ export function solveMSContact(
   const Eg = eq.Eg;
   const phiS = CHI_SI + eq.ecRelEf;
   const S = Math.max(0.05, Math.min(1.0, pinningS));
-  // Bardeen model interpolating Schottky-Mott (S=1) to strongly pinned interface (S->0, phi_0 = 0.72 eV)
-  const phi0 = 0.72;
-  const phiBn = Math.max(0.05, S * (phiM - CHI_SI) + (1 - S) * phi0);
-  const phiBp = Math.max(0.05, Eg - phiBn);
-  const Vd = phiBn - eq.ecRelEf; // >0 for rectifying Schottky, <=0 for accumulation ohmic
+  const phi0 = 0.72; // charge-neutrality pinning level below E_c (V / eV)
 
-  // Characteristic tunneling energy E00 ~ (q*hbar/2)*sqrt(Nd/(m* eps_s)) ~ 1.85e-11 * sqrt(Nd) eV
-  const E00 = 1.85e-11 * Math.sqrt(Math.max(1e14, Nd));
-  // WKB barrier tunneling transmission scales as exp(-phiBn / (4 * E00)) when Nd rises above 1e18 cm^-3
-  const tunnelingFactor = Math.min(
-    1,
-    Math.exp(-Math.max(0.1, phiBn) / Math.max(1e-3, 6.0 * E00)) * 2.2
-  );
+  const phiBnIdeal = phiM - CHI_SI;
+  // Exact linear Bardeen interpolation; NO independent clamping that breaks complementarity!
+  const phiBn = S * phiBnIdeal + (1 - S) * phi0;
+  const phiBp = Eg - phiBn; // Guaranteed: phiBn + phiBp === Eg identically
+  const Vd = phiBn - eq.ecRelEf; // >0 depletion/rectifying, <=0 accumulation
 
-  let contactType: MSContactResult['contactType'] = 'schottky';
-  if (Vd <= 0.03) {
+  // Characteristic tunneling energy E_00 = (q hbar / 2) * sqrt(Nd / (m* eps_s)) ~ 1.85e-11 * sqrt(Nd) eV
+  const E00_eV = 1.85e-11 * Math.sqrt(Math.max(1e14, Nd));
+  const E00OverKT = E00_eV / Math.max(1e-4, Vt);
+
+  // WKB barrier tunneling transmission depends jointly on BOTH phi_Bn and E_00/kT (Padovani-Stratton)
+  const effBarrier = Math.max(0.02, phiBn);
+  const tunnelingFactor =
+    Vd <= 0.02
+      ? 1.0
+      : Math.min(1, Math.exp(-effBarrier / Math.max(1e-3, 8.0 * E00_eV)) * Math.min(1.6, E00OverKT / 1.45));
+
+  let transportMechanism: MSContactResult['transportMechanism'];
+  let contactType: MSContactResult['contactType'];
+  if (Vd <= 0.02) {
+    transportMechanism = 'accumulation';
     contactType = 'accumulation-ohmic';
-  } else if (tunnelingFactor > 0.35 || Nd >= 5e18) {
+  } else if (E00OverKT >= 1.8 && tunnelingFactor > 0.35) {
+    transportMechanism = 'FE';
     contactType = 'tunneling-ohmic';
+  } else if (E00OverKT >= 0.45) {
+    transportMechanism = 'TFE';
+    contactType = 'schottky';
+  } else {
+    transportMechanism = 'TE';
+    contactType = 'schottky';
   }
 
-  const Veff = Vd > 0.03 ? Math.max(2 * Vt, Vd - V) : 0;
+  const Veff = Vd > 0.02 ? Math.max(2 * Vt, Vd - V) : 0;
   const W_cm = Veff > 0 ? Math.sqrt((2 * EPS_SI * Veff) / (Q_E * Nd)) : 0;
   const W_um = W_cm * 1e4;
   const Emax_Vcm = W_cm > 0 ? -(Q_E * Nd * W_cm) / EPS_SI : 0;
 
-  // Thermionic emission J_TE + field-emission ohmic conductance blend
-  const Jte0 = A_STAR_N * T * T * Math.exp(-Math.max(0.05, phiBn) / Vt); // A/cm^2
+  // Thermionic emission J_TE + tunneling conductance (only active when barrier is thin!)
+  const Jte0 = A_STAR_N * T * T * Math.exp(-Math.max(0.02, phiBn) / Vt); // A/cm^2
   const G_ohmic = 2.5e3 * (Nd / 1e19) * (contactType === 'accumulation-ohmic' ? 2.5 : tunnelingFactor);
 
   const calcJ_mAcm2 = (vBias: number): number => {
     if (contactType === 'accumulation-ohmic') {
-      // Pure linear ohmic I-V
       return vBias * 180 * 1e3;
     }
     const vCap = Math.min(vBias, Math.max(0.25, Vd + 0.08));
-    const jTE = Jte0 * (Math.exp(Math.max(-35, Math.min(28, vCap / Vt))) - 1);
-    const jTunnel = G_ohmic * vBias * (1 + 0.4 * Math.abs(vBias));
-    const jTotal = (1 - 0.85 * tunnelingFactor) * jTE + tunnelingFactor * jTunnel;
+    const jTE = Jte0 * Math.expm1(Math.max(-60, Math.min(60, vCap / Vt)));
+    const jTunnel = G_ohmic * vBias * (1 + 0.3 * Math.abs(vBias));
+    const jTotal =
+      contactType === 'tunneling-ohmic'
+        ? (1 - 0.85 * tunnelingFactor) * jTE + tunnelingFactor * jTunnel
+        : jTE + 0.05 * tunnelingFactor * jTunnel;
     return jTotal * 1e3;
   };
 
@@ -107,7 +132,6 @@ export function solveMSContact(
   const n_cm3: number[] = [];
   const p_cm3: number[] = [];
 
-  // Reference: Metal Fermi level at 0 eV; under forward bias V (metal +, Si -), Si Fermi rises by +qV
   for (let i = 0; i < samples; i++) {
     const ui = -1 + (2 * i) / (samples - 1);
     const xu = ui * xHalfUm;
@@ -116,7 +140,6 @@ export function solveMSContact(
     xUm.push(xu);
 
     if (ui < 0) {
-      // Metal electron sea
       rho_Ccm3.push(0);
       Efield_Vcm.push(0);
       psi_V.push(0);
@@ -131,36 +154,46 @@ export function solveMSContact(
       let rho = 0;
       let E = 0;
       let psi = 0;
-      if (Veff > 0 && x_cm <= W_cm) {
-        rho = Q_E * Nd;
-        const dx = W_cm - x_cm;
-        E = -(Q_E * Nd * dx) / EPS_SI;
-        psi = Veff - (Q_E * Nd * dx * dx) / (2 * EPS_SI);
-      } else if (Veff > 0) {
-        psi = Veff;
+      let ec = 0;
+
+      if (Vd > 0.02) {
+        // Depletion / Schottky contact: E_c(0) = phi_Bn, bends UP toward interface (psi(0) = 0, psi(inf) = Veff)
+        if (x_cm <= W_cm) {
+          rho = Q_E * Nd;
+          const dx = W_cm - x_cm;
+          E = -(Q_E * Nd * dx) / EPS_SI;
+          psi = Veff - (Q_E * Nd * dx * dx) / (2 * EPS_SI);
+        } else {
+          psi = Veff;
+        }
+        ec = phiBn - psi;
       } else {
-        // Accumulation ohmic: slight downward band bending at interface
-        const accDrop = Math.min(0.18, Math.abs(Vd)) * Math.exp(-x_cm / 0.04e-4);
-        psi = -accDrop;
+        // Accumulation contact (phi_m < phi_s, V_D <= 0):
+        // Electrons pour from metal into n-Si => negative surface space charge (rho < 0),
+        // E(x) = -dpsi/dx > 0 pointing from Metal -> Si, psi(0) = |V_D| > 0 -> psi(inf) = 0,
+        // E_c(x) = E_c,bulk - psi(x) bends DOWNWARD at the interface, so n(0) > N_D!
+        const Lacc = Math.max(2e-7, 0.04e-4);
+        const accAmp = Math.min(0.22, Math.abs(Vd));
+        const expDecay = Math.exp(-x_cm / Lacc);
+        psi = accAmp * expDecay;
+        E = psi / Lacc; // E = -dpsi/dx > 0
+        rho = -(EPS_SI * E) / Lacc; // rho = eps * dE/dx < 0 (excess electrons!)
+        ec = (eq.ecRelEf + V) - psi;
       }
 
       rho_Ccm3.push(rho);
       Efield_Vcm.push(E);
       psi_V.push(psi);
 
-      // At interface x=0: Ec(0) = +phiBn (above E_Fm = 0)
-      const ec0 = Vd > 0.03 ? phiBn : Math.max(0.02, eq.ecRelEf + Vd);
-      const ec = ec0 - psi;
       const ev = ec - Eg;
-      const ei = ec - Eg / 2 + (eq.efRelEi - (eq.Eg / 2 - eq.ecRelEf));
-
+      const ei = ec - Eg / 2 + eq.ei_eV;
       ec_eV.push(ec);
       ev_eV.push(ev);
       ei_eV.push(ei);
-      efn_eV.push(V); // Si quasi-Fermi shifts with bias V
+      efn_eV.push(V);
       efp_eV.push(V);
 
-      const nVal = Math.max(1e2, eq.Nc * Math.exp(Math.max(-35, Math.min(10, (V - ec) / Vt))));
+      const nVal = Math.max(1e2, eq.Nc * Math.exp(Math.max(-60, Math.min(10, (V - ec) / Vt))));
       const pVal = Math.max(1e2, (eq.ni * eq.ni) / nVal);
       n_cm3.push(nVal);
       p_cm3.push(pVal);
@@ -176,6 +209,7 @@ export function solveMSContact(
   return {
     phiM,
     phiS,
+    phiBnIdeal,
     phiBn,
     phiBp,
     pinningS: S,
@@ -184,6 +218,9 @@ export function solveMSContact(
     V,
     W_um,
     Emax_kVcm: Emax_Vcm / 1e3,
+    E00_meV: E00_eV * 1e3,
+    E00OverKT,
+    transportMechanism,
     tunnelingFactor,
     contactType,
     J_mAcm2: calcJ_mAcm2(V),

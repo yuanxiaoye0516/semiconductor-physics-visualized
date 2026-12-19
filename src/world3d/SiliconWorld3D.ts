@@ -243,7 +243,16 @@ export class SiliconWorld3D {
     return this.emergingMath.getConcCurveWorldPos(this.latestSnapshot, u);
   }
 
-  getCrossingStats(): { rightCount: number; leftCount: number } {
+  getCrossingStats(): {
+    rightCount: number;
+    leftCount: number;
+    netCount: number;
+    avgNetRatePerSec: number;
+    windowSeconds: number;
+    elapsedSeconds: number;
+    binCounts12: number[];
+    walkerCount: number;
+  } {
     return this.carriers.getCrossingStats();
   }
 
@@ -408,7 +417,8 @@ export class SiliconWorld3D {
         this.emergenceT,
         this.renderZoom,
         this.highlightedTarget,
-        this.lampOn
+        this.lampOn,
+        this.carriers.getLiveBinCounts12()
       );
 
       this.lattice.group.visible = showLattice;

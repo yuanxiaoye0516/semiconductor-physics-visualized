@@ -48,7 +48,12 @@ function guardFormulaButton(btn: HTMLElement): void {
   });
 }
 
-function buildTokensForStage(stage: StageId, equilibriumBalance: boolean): FloatingTokenDef[] {
+export function buildTokensForStage(
+  stage: StageId,
+  equilibriumBalance: boolean,
+  mosfetRegime: 'cutoff-subthreshold' | 'linear' | 'saturation' = 'linear',
+  illuminatedNonEq = false
+): FloatingTokenDef[] {
   const y = 0.082;
   switch (stage) {
     case 'lattice':
@@ -59,14 +64,15 @@ function buildTokensForStage(stage: StageId, equilibriumBalance: boolean): Float
         { id: 'exp', latex: 'e^{-E_g / (2k_B T)}', role: 'electron', symbolId: 'boltzmann_Eg', appearAt: 0.56, flyAt: 0.66, birthWorld: (_s, hx, hy) => [0.55 * hx, hy + 0.55, 0.22], skyXFrac: 0.625, skyYFrac: y },
       ];
     case 'doping':
+      // Two DISTINCT coupled equations (never multiply ni^2 * ND+ * NA-!)
       return [
-        { id: 'n0', latex: 'n_0', role: 'electron', symbolId: 'n0', appearAt: 0.44, flyAt: 0.58, birthWorld: (_s, hx) => [-0.4 * hx, 0.4, 0], skyXFrac: 0.34, skyYFrac: y },
-        { id: 'p0', latex: 'p_0', role: 'hole', symbolId: 'p0', appearAt: 0.48, flyAt: 0.60, birthWorld: (_s, hx) => [0.4 * hx, -0.3, 0], skyXFrac: 0.39, skyYFrac: y },
-        { id: 'eq', latex: '=', role: 'fermi', isOperator: true, appearAt: 0.70, flyAt: 0.70, birthWorld: () => [0, 0.2, 0], skyXFrac: 0.435, skyYFrac: y },
-        { id: 'ni2', latex: 'n_i^2(T)', role: 'fermi', symbolId: 'ni', appearAt: 0.52, flyAt: 0.62, birthWorld: () => [0, 0.7, 0], skyXFrac: 0.495, skyYFrac: y },
-        { id: 'sep', latex: '\\cdot', role: 'lattice', isOperator: true, appearAt: 0.72, flyAt: 0.72, birthWorld: () => [0, 0.9, 0], skyXFrac: 0.555, skyYFrac: y },
-        { id: 'ndion', latex: 'N_D^+', role: 'donor', symbolId: 'Nd_ion', appearAt: 0.56, flyAt: 0.65, birthWorld: () => [-0.3, 1.0, 0], skyXFrac: 0.605, skyYFrac: y },
-        { id: 'naion', latex: 'N_A^-', role: 'acceptor', symbolId: 'Na_ion', appearAt: 0.60, flyAt: 0.67, birthWorld: () => [0.3, 1.0, 0], skyXFrac: 0.665, skyYFrac: y },
+        { id: 'np', latex: 'n_0 p_0', role: 'electron', symbolId: 'n0', appearAt: 0.44, flyAt: 0.58, birthWorld: (_s, hx) => [-0.4 * hx, 0.4, 0], skyXFrac: 0.31, skyYFrac: y },
+        { id: 'eq1', latex: '=', role: 'fermi', isOperator: true, appearAt: 0.68, flyAt: 0.68, birthWorld: () => [0, 0.2, 0], skyXFrac: 0.365, skyYFrac: y },
+        { id: 'ni2', latex: 'n_i^2(T)', role: 'fermi', symbolId: 'ni', appearAt: 0.50, flyAt: 0.60, birthWorld: () => [0, 0.7, 0], skyXFrac: 0.42, skyYFrac: y },
+        { id: 'sep', latex: '\\;\\Big|\\;', role: 'lattice', isOperator: true, appearAt: 0.70, flyAt: 0.70, birthWorld: () => [0, 0.9, 0], skyXFrac: 0.48, skyYFrac: y },
+        { id: 'pnd', latex: 'p_0 + N_D^+', role: 'donor', symbolId: 'Nd_ion', appearAt: 0.54, flyAt: 0.64, birthWorld: () => [-0.3, 1.0, 0], skyXFrac: 0.555, skyYFrac: y },
+        { id: 'eq2', latex: '=', role: 'fermi', isOperator: true, appearAt: 0.72, flyAt: 0.72, birthWorld: () => [0, 0.9, 0], skyXFrac: 0.625, skyYFrac: y },
+        { id: 'nna', latex: 'n_0 + N_A^-', role: 'acceptor', symbolId: 'Na_ion', appearAt: 0.58, flyAt: 0.66, birthWorld: () => [0.3, 1.0, 0], skyXFrac: 0.69, skyYFrac: y },
       ];
     case 'drift':
       // Textbook drift current density with explicit field-dependent effective mobility
@@ -81,21 +87,29 @@ function buildTokensForStage(stage: StageId, equilibriumBalance: boolean): Float
         { id: 'sigE', latex: '\\sigma\\mathcal{E}', role: 'field', symbolId: 'sigma_cond', appearAt: 0.64, flyAt: 0.72, birthWorld: () => [1.55, -0.05, 0.2], skyXFrac: 0.685, skyYFrac: y },
       ];
     case 'transport':
-      if (equilibriumBalance) {
+      if (equilibriumBalance && !illuminatedNonEq) {
         return [
-          { id: 'jdr', latex: 'q n_0 \\mu_n \\mathcal{E}', role: 'field', symbolId: 'mun', appearAt: 0.44, flyAt: 0.66, birthWorld: (s, hx) => [s.probe.u * hx - 1.1, -0.25, 0.2], skyXFrac: 0.34, skyYFrac: y },
+          { id: 'jdr', latex: 'q n_0 \\mu_n \\mathcal{E}', role: 'field', symbolId: 'Jn_drift', appearAt: 0.44, flyAt: 0.66, birthWorld: (s, hx) => [s.probe.u * hx - 1.1, -0.25, 0.2], skyXFrac: 0.34, skyYFrac: y },
           { id: 'plus', latex: '+', role: 'lattice', isOperator: true, appearAt: 0.74, flyAt: 0.74, birthWorld: (s, hx) => [s.probe.u * hx - 0.1, 0.0, 0.2], skyXFrac: 0.415, skyYFrac: y },
           { id: 'jdf', latex: 'q D_n \\frac{\\mathrm{d}n_0}{\\mathrm{d}x}', role: 'electron', symbolId: 'Dn', appearAt: 0.52, flyAt: 0.70, birthWorld: (s, hx, hy) => [s.probe.u * hx + 0.9, hy * 0.42, 0.2], skyXFrac: 0.49, skyYFrac: y },
           { id: 'eq0', latex: '= 0 \\;\\Rightarrow\\;', role: 'fermi', isOperator: true, appearAt: 0.76, flyAt: 0.76, birthWorld: (s, hx) => [s.probe.u * hx + 0.2, 0.35, 0.2], skyXFrac: 0.59, skyYFrac: y },
           { id: 'ein', latex: 'D_n = \\frac{k_B T}{q}\\mu_n', role: 'electron', symbolId: 'Dn', appearAt: 0.66, flyAt: 0.76, birthWorld: (s, hx, hy) => [s.probe.u * hx - 0.5, hy + 0.75, 0.1], skyXFrac: 0.70, skyYFrac: y },
         ];
       }
+      if (equilibriumBalance && illuminatedNonEq) {
+        return [
+          { id: 'np', latex: 'np', role: 'electron', symbolId: 'n_live', appearAt: 0.44, flyAt: 0.64, birthWorld: () => [-0.8, 0.5, 0.2], skyXFrac: 0.36, skyYFrac: y },
+          { id: 'gt', latex: '>', role: 'hole', isOperator: true, appearAt: 0.72, flyAt: 0.72, birthWorld: () => [-0.2, 0.5, 0.2], skyXFrac: 0.415, skyYFrac: y },
+          { id: 'ni2', latex: 'n_i^2 e^{\\Delta E_F/k_BT}', role: 'fermi', symbolId: 'delta_EF', appearAt: 0.52, flyAt: 0.66, birthWorld: () => [0.2, 0.5, 0.2], skyXFrac: 0.52, skyYFrac: y },
+          { id: 'arr', latex: '\\Rightarrow J_n \\neq 0', role: 'hole', symbolId: 'Jn_total', appearAt: 0.64, flyAt: 0.74, birthWorld: () => [0.9, 0.3, 0.2], skyXFrac: 0.65, skyYFrac: y },
+        ];
+      }
       return [
         { id: 'grad', latex: '\\frac{\\mathrm{d}n}{\\mathrm{d}x}', role: 'electron', symbolId: 'dndx', appearAt: 0.44, flyAt: 0.66, birthWorld: (s, hx, hy) => [s.probe.u * hx + 0.45, hy + 0.92, 0.1], skyXFrac: 0.70, skyYFrac: y },
         { id: 'dn', latex: 'D_n', role: 'electron', symbolId: 'Dn', appearAt: 0.54, flyAt: 0.70, birthWorld: (s, hx, hy) => [s.probe.u * hx - 0.95, hy * 0.38, 0.2], skyXFrac: 0.64, skyYFrac: y },
-        { id: 'eq2', latex: '= +q', role: 'electron', isOperator: true, appearAt: 0.78, flyAt: 0.78, birthWorld: (s, hx, hy) => [s.probe.u * hx + 1.35, hy * 0.42, 0.2], skyXFrac: 0.58, skyYFrac: y },
+        { id: 'eq2', latex: '= +q', role: 'electron', symbolId: 'q_positive', appearAt: 0.78, flyAt: 0.78, birthWorld: (s, hx, hy) => [s.probe.u * hx + 1.35, hy * 0.42, 0.2], skyXFrac: 0.58, skyYFrac: y },
         { id: 'sn', latex: 'S_n', role: 'donor', symbolId: 'Sn', appearAt: 0.56, flyAt: 0.72, birthWorld: (s, hx, hy) => [s.probe.u * hx + 0.72, hy * 0.42, 0.2], skyXFrac: 0.52, skyYFrac: y },
-        { id: 'qn', latex: '(-q)', role: 'electron', symbolId: 'q_neg', appearAt: 0.64, flyAt: 0.75, birthWorld: (s, hx) => [s.probe.u * hx - 0.1, -0.45, 0.2], skyXFrac: 0.465, skyYFrac: y },
+        { id: 'qn', latex: '(-q)', role: 'electron', symbolId: 'q_electron', appearAt: 0.64, flyAt: 0.75, birthWorld: (s, hx) => [s.probe.u * hx - 0.1, -0.45, 0.2], skyXFrac: 0.465, skyYFrac: y },
         { id: 'eq', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.78, flyAt: 0.78, birthWorld: (s, hx) => [s.probe.u * hx - 0.65, -0.1, 0.2], skyXFrac: 0.415, skyYFrac: y },
         { id: 'jn', latex: 'J_{n,\\text{扩散}}', role: 'electron', symbolId: 'Jn_diff', appearAt: 0.68, flyAt: 0.76, birthWorld: (s, hx) => [s.probe.u * hx - 1.25, -0.35, 0.2], skyXFrac: 0.345, skyYFrac: y },
       ];
@@ -109,7 +123,7 @@ function buildTokensForStage(stage: StageId, equilibriumBalance: boolean): Float
       ];
     case 'solar':
       return [
-        { id: 'j', latex: 'J', role: 'electron', symbolId: 'JL_photo', appearAt: 0.46, flyAt: 0.66, birthWorld: () => [-0.9, 1.25, 0], skyXFrac: 0.34, skyYFrac: y },
+        { id: 'j', latex: 'J', role: 'electron', symbolId: 'J_solar', appearAt: 0.46, flyAt: 0.66, birthWorld: () => [-0.9, 1.25, 0], skyXFrac: 0.34, skyYFrac: y },
         { id: 'eq', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.74, flyAt: 0.74, birthWorld: () => [-0.3, 1.15, 0], skyXFrac: 0.38, skyYFrac: y },
         { id: 'js', latex: 'J_s(e^{qV/k_BT}-1)', role: 'fermi', symbolId: 'Js_sat', appearAt: 0.54, flyAt: 0.68, birthWorld: () => [0.1, 1.2, 0], skyXFrac: 0.48, skyYFrac: y },
         { id: 'minus', latex: '-', role: 'lattice', isOperator: true, appearAt: 0.76, flyAt: 0.76, birthWorld: () => [0.6, 1.2, 0], skyXFrac: 0.58, skyYFrac: y },
@@ -120,15 +134,15 @@ function buildTokensForStage(stage: StageId, equilibriumBalance: boolean): Float
       return [
         { id: 'vd', latex: 'V_D', role: 'field', symbolId: 'Vd', appearAt: 0.50, flyAt: 0.66, birthWorld: () => [-0.85, 1.38, 0], skyXFrac: 0.38, skyYFrac: y },
         { id: 'eq', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.76, flyAt: 0.76, birthWorld: () => [-0.25, 1.15, 0], skyXFrac: 0.43, skyYFrac: y },
-        { id: 'vt', latex: '\\frac{k_B T}{q}', role: 'fermi', symbolId: 'Vt', appearAt: 0.58, flyAt: 0.70, birthWorld: () => [0.25, 1.25, 0], skyXFrac: 0.495, skyYFrac: y },
-        { id: 'ln', latex: '\\ln\\frac{N_A N_D}{n_i^2}', role: 'donor', symbolId: 'rho', appearAt: 0.64, flyAt: 0.74, birthWorld: () => [1.05, 1.18, 0], skyXFrac: 0.60, skyYFrac: y },
+        { id: 'vt', latex: '\\frac{k_B T}{q}', role: 'fermi', symbolId: 'Vthermal', appearAt: 0.58, flyAt: 0.70, birthWorld: () => [0.25, 1.25, 0], skyXFrac: 0.495, skyYFrac: y },
+        { id: 'ln', latex: '\\ln\\frac{N_A N_D}{n_i^2}', role: 'donor', symbolId: 'ln_doping_ratio', appearAt: 0.64, flyAt: 0.74, birthWorld: () => [1.05, 1.18, 0], skyXFrac: 0.60, skyYFrac: y },
       ];
     case 'bjt':
       return [
         { id: 'ic', latex: 'I_C', role: 'electron', symbolId: 'Ic_bjt', appearAt: 0.46, flyAt: 0.66, birthWorld: (_s, hx) => [0.4 * hx, 0.4, 0], skyXFrac: 0.38, skyYFrac: y },
         { id: 'eq', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.74, flyAt: 0.74, birthWorld: () => [0, 0.4, 0], skyXFrac: 0.43, skyYFrac: y },
         { id: 'beta', latex: '\\beta', role: 'electron', symbolId: 'beta', appearAt: 0.56, flyAt: 0.70, birthWorld: (_s, _hx, hy) => [0, hy + 0.4, 0], skyXFrac: 0.475, skyYFrac: y },
-        { id: 'ib', latex: 'I_B,\\;\\beta\\approx\\frac{2 L_n^2}{W_B^2}', role: 'acceptor', symbolId: 'Wb', appearAt: 0.62, flyAt: 0.74, birthWorld: () => [0, 0.2, 0], skyXFrac: 0.595, skyYFrac: y },
+        { id: 'ib', latex: 'I_B,\\;\\beta=\\frac{\\alpha}{1-\\alpha}', role: 'acceptor', symbolId: 'alpha_bjt', appearAt: 0.62, flyAt: 0.74, birthWorld: () => [0, 0.2, 0], skyXFrac: 0.595, skyYFrac: y },
       ];
     case 'ms':
       return [
@@ -139,10 +153,10 @@ function buildTokensForStage(stage: StageId, equilibriumBalance: boolean): Float
     case 'jfet':
     case 'mesfet':
       return [
-        { id: 'vp', latex: 'V_P', role: 'field', symbolId: 'Vp', appearAt: 0.46, flyAt: 0.66, birthWorld: (_s, hx) => [0.3 * hx, 0.2, 0], skyXFrac: 0.36, skyYFrac: y },
+        { id: 'vp', latex: 'V_{P0}', role: 'field', symbolId: 'Vp0_jfet', appearAt: 0.46, flyAt: 0.66, birthWorld: (_s, hx) => [0.3 * hx, 0.2, 0], skyXFrac: 0.36, skyYFrac: y },
         { id: 'eq', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.74, flyAt: 0.74, birthWorld: () => [0, 0.3, 0], skyXFrac: 0.41, skyYFrac: y },
-        { id: 'qna', latex: '\\frac{q N_D a^2}{2\\varepsilon_s}', role: 'donor', symbolId: 'rho', appearAt: 0.56, flyAt: 0.70, birthWorld: () => [-0.3, 0.3, 0], skyXFrac: 0.505, skyYFrac: y },
-        { id: 'sat', latex: '(V_{DS,\\text{sat}}=V_P-V_D+V_{GS})', role: 'electron', symbolId: 'Vd', appearAt: 0.62, flyAt: 0.74, birthWorld: (_s, hx) => [0.55 * hx, 0.1, 0], skyXFrac: 0.66, skyYFrac: y },
+        { id: 'qna', latex: '\\frac{q N_D a^2}{2\\varepsilon_s}', role: 'donor', symbolId: 'Vp0_jfet', appearAt: 0.56, flyAt: 0.70, birthWorld: () => [-0.3, 0.3, 0], skyXFrac: 0.505, skyYFrac: y },
+        { id: 'sat', latex: '(V_{DS,\\text{sat}}=V_{GS}-V_{GS(\\text{off})})', role: 'electron', symbolId: 'Vp', appearAt: 0.62, flyAt: 0.74, birthWorld: (_s, hx) => [0.55 * hx, 0.1, 0], skyXFrac: 0.66, skyYFrac: y },
       ];
     case 'mos':
       return [
@@ -152,11 +166,26 @@ function buildTokensForStage(stage: StageId, equilibriumBalance: boolean): Float
         { id: 'arr', latex: '\\Rightarrow\\; V_T', role: 'electron', symbolId: 'Vt_mos', appearAt: 0.64, flyAt: 0.74, birthWorld: (_s, _hx, hy) => [0, hy + 0.45, 0], skyXFrac: 0.59, skyYFrac: y },
       ];
     case 'mosfet':
+      if (mosfetRegime === 'cutoff-subthreshold') {
+        return [
+          { id: 'id', latex: 'I_D', role: 'electron', symbolId: 'Id_mos', appearAt: 0.46, flyAt: 0.64, birthWorld: (_s, hx, hy) => [0.4 * hx, hy - 0.1, 0], skyXFrac: 0.35, skyYFrac: y },
+          { id: 'eq', latex: '\\approx 0', role: 'lattice', isOperator: true, appearAt: 0.72, flyAt: 0.72, birthWorld: () => [0, 0.7, 0], skyXFrac: 0.41, skyYFrac: y },
+          { id: 'cond', latex: '(V_{GS} \\le V_T:\\; \\text{截止/亚阈值扩散})', role: 'acceptor', symbolId: 'Vt_mos', appearAt: 0.58, flyAt: 0.70, birthWorld: (_s, _hx, hy) => [0, hy + 0.2, 0], skyXFrac: 0.57, skyYFrac: y },
+        ];
+      }
+      if (mosfetRegime === 'saturation') {
+        return [
+          { id: 'id', latex: 'I_D', role: 'electron', symbolId: 'Id_mos', appearAt: 0.46, flyAt: 0.64, birthWorld: (_s, hx, hy) => [0.4 * hx, hy - 0.1, 0], skyXFrac: 0.34, skyYFrac: y },
+          { id: 'eq', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.72, flyAt: 0.72, birthWorld: () => [0, 0.7, 0], skyXFrac: 0.39, skyYFrac: y },
+          { id: 'k', latex: '\\tfrac{1}{2} K_n', role: 'lattice', symbolId: 'Kn_mos', appearAt: 0.54, flyAt: 0.68, birthWorld: (_s, _hx, hy) => [0, hy + 0.2, 0], skyXFrac: 0.455, skyYFrac: y },
+          { id: 'sat', latex: '(V_{GS}-V_T)^2(1+\\lambda\\Delta V_{DS})', role: 'electron', symbolId: 'Qn', appearAt: 0.60, flyAt: 0.70, birthWorld: (_s, _hx, hy) => [-0.2, hy - 0.1, 0.2], skyXFrac: 0.62, skyYFrac: y },
+        ];
+      }
       return [
         { id: 'id', latex: 'I_D', role: 'electron', symbolId: 'Id_mos', appearAt: 0.46, flyAt: 0.64, birthWorld: (_s, hx, hy) => [0.4 * hx, hy - 0.1, 0], skyXFrac: 0.34, skyYFrac: y },
         { id: 'eq', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.72, flyAt: 0.72, birthWorld: () => [0, 0.7, 0], skyXFrac: 0.39, skyYFrac: y },
-        { id: 'k', latex: '\\frac{W\\mu_n C_{ox}}{L}', role: 'lattice', symbolId: 'Cox', appearAt: 0.54, flyAt: 0.68, birthWorld: (_s, _hx, hy) => [0, hy + 0.2, 0], skyXFrac: 0.47, skyYFrac: y },
-        { id: 'trap', latex: '\\big[(V_{GS}-V_T)V_{DS}-\\tfrac{1}{2}V_{DS}^2\\big]', role: 'electron', symbolId: 'Qn', appearAt: 0.60, flyAt: 0.70, birthWorld: (_s, _hx, hy) => [-0.2, hy - 0.1, 0.2], skyXFrac: 0.65, skyYFrac: y },
+        { id: 'k', latex: 'K_n', role: 'lattice', symbolId: 'Kn_mos', appearAt: 0.54, flyAt: 0.68, birthWorld: (_s, _hx, hy) => [0, hy + 0.2, 0], skyXFrac: 0.445, skyYFrac: y },
+        { id: 'trap', latex: '\\big[(V_{GS}-V_T)V_{DS}-\\tfrac{1}{2}V_{DS}^2\\big]', role: 'electron', symbolId: 'Qn', appearAt: 0.60, flyAt: 0.70, birthWorld: (_s, _hx, hy) => [-0.2, hy - 0.1, 0.2], skyXFrac: 0.62, skyYFrac: y },
       ];
   }
 }
@@ -245,7 +274,14 @@ export class SpatialSymbolDirector {
     return out;
   }
 
-  private mountStageTokens(stageKey: string, stage: StageId, equilibriumBalance: boolean, lampOn: boolean): void {
+  private mountStageTokens(
+    stageKey: string,
+    stage: StageId,
+    equilibriumBalance: boolean,
+    lampOn: boolean,
+    mosfetRegime: 'cutoff-subthreshold' | 'linear' | 'saturation' = 'linear',
+    illuminatedNonEq = false
+  ): void {
     this.activeStageKey = stageKey;
     this.container.innerHTML = '';
     this.tokenEls.clear();
@@ -258,7 +294,7 @@ export class SpatialSymbolDirector {
     this.lastSyncedDiveDepth = 0;
     this.cachedTokenWidths.clear();
     this.lastLayoutDimKey = '';
-    this.tokenDefs = buildTokensForStage(stage, equilibriumBalance);
+    this.tokenDefs = buildTokensForStage(stage, equilibriumBalance, mosfetRegime, illuminatedNonEq);
     const roles = getRoleColors(lampOn);
 
     for (const def of this.tokenDefs) {
@@ -480,9 +516,11 @@ export class SpatialSymbolDirector {
   }
 
   render(world: SiliconWorld3D, state: AppState, snap: PhysicsSnapshot): void {
-    const stageKey = `${state.stage}:${state.params.equilibriumBalance ? 'eq' : 'diff'}:${state.lampOn ? 'light' : 'dark'}`;
+    const mfReg = snap.mosfet?.regime ?? 'linear';
+    const illNonEq = snap.transport.illuminatedNonEquilibrium;
+    const stageKey = `${state.stage}:${state.params.equilibriumBalance ? 'eq' : 'diff'}:${state.lampOn ? 'light' : 'dark'}:${state.stage === 'mosfet' ? mfReg : ''}:${illNonEq ? 'ill' : ''}`;
     if (this.activeStageKey !== stageKey) {
-      this.mountStageTokens(stageKey, state.stage, state.params.equilibriumBalance, state.lampOn);
+      this.mountStageTokens(stageKey, state.stage, state.params.equilibriumBalance, state.lampOn, mfReg, illNonEq);
     }
 
     const dims = world.getDimensions();

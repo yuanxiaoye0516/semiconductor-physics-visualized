@@ -1,7 +1,7 @@
 import { computeSnapshot, type PhysicsSnapshot } from '../physics/snapshot';
 import { getSymbolNode } from '../math/symbolDictionary';
 import { getStageConfig } from './stages';
-import type { AppParams, AppState, StageId } from './types';
+import type { AppParams, AppState, LearningContextSnapshot, StageId } from './types';
 
 export type StoreListener = (state: AppState, snapshot: PhysicsSnapshot) => void;
 
@@ -11,12 +11,18 @@ const INITIAL_PARAMS: AppParams = {
   Nd: 1e16,
   Na: 1e16,
   dopingType: 'n',
-  Eext: 120,
+  Eext: 0, // Stage IV defaults to pure zero-field diffusion!
   gradStrength: 0.8,
   equilibriumBalance: false,
+  transportMode: 'pure-diffusion',
   lightFlux: 0.78,
   tauN_us: 1.0,
+  recombMode: 'transient',
+  recombMaterial: 'n',
+  recombModel: 'constant-tau',
+  recombTime_us: 1.2,
   Vbias: 0,
+  pnIncludeRG: false,
   Vbe: 0.68,
   Vce: 2.5,
   Wb_um: 0.9,
@@ -24,6 +30,7 @@ const INITIAL_PARAMS: AppParams = {
   pinningS: 1.0,
   Vgs: 2.8,
   Vds: 2.2,
+  fetA_um: 0.5,
   Vg: 2.2,
   tox_nm: 12,
   Qox_1e10: 5,
@@ -31,13 +38,56 @@ const INITIAL_PARAMS: AppParams = {
   Wn_um: 45,
 };
 
+/**
+ * Shared physical structure parameters preserved when evolving directly from one device into another
+ * (e.g., MOS -> MOSFET inherits exact Na, tox_nm, phiM, Qox_1e10, T so V_FB and V_T stay identical!).
+ */
+function buildInheritedParams(
+  curStage: StageId,
+  targetStage: StageId,
+  curParams: AppParams,
+  targetDefaults: Partial<AppParams>
+): AppParams {
+  const merged: AppParams = { ...curParams, ...targetDefaults };
+  if (
+    (curStage === 'mos' && targetStage === 'mosfet') ||
+    (curStage === 'mosfet' && targetStage === 'mos')
+  ) {
+    merged.Na = curParams.Na;
+    merged.tox_nm = curParams.tox_nm;
+    merged.phiM = curParams.phiM;
+    merged.Qox_1e10 = curParams.Qox_1e10;
+    merged.T = curParams.T;
+  } else if (
+    (curStage === 'pn' && (targetStage === 'solar' || targetStage === 'bjt')) ||
+    (curStage === 'solar' && targetStage === 'pn') ||
+    (curStage === 'bjt' && targetStage === 'pn')
+  ) {
+    merged.Na = curParams.Na;
+    merged.Nd = curParams.Nd;
+    merged.T = curParams.T;
+  } else if (
+    (curStage === 'jfet' && targetStage === 'mesfet') ||
+    (curStage === 'mesfet' && targetStage === 'jfet')
+  ) {
+    merged.Nd = curParams.Nd;
+    merged.fetA_um = curParams.fetA_um;
+    merged.T = curParams.T;
+  } else if (curStage === 'ms' && targetStage === 'mesfet') {
+    merged.Nd = curParams.Nd;
+    merged.phiM = curParams.phiM;
+    merged.T = curParams.T;
+  }
+  return merged;
+}
+
 export class AppStore {
   private state: AppState;
   private snapshot: PhysicsSnapshot;
   private listeners = new Set<StoreListener>();
   private autoLampFromStage = false;
 
-  constructor(initialStage: StageId = 'transport') {
+  constructor(initialStage: StageId = 'lattice') {
     const cfg = getStageConfig(initialStage);
     this.state = {
       stage: initialStage,
@@ -54,6 +104,10 @@ export class AppStore {
       emergenceSpeed: 1,
       diveStack: [],
       lawTrail: [],
+      learningHistory: [],
+      targetTrackIndex: null,
+      targetStepIndex: null,
+      targetExpandedSymbols: null,
       highlightedTarget: null,
       showTraceGhost: true,
       activeHandlePopover: null,
@@ -136,10 +190,11 @@ export class AppStore {
 
     const cfg = getStageConfig(targetStage);
     const nextLamp = this.resolveLampForStage(targetStage);
+    const nextParams = buildInheritedParams(curStage, targetStage, this.state.params, cfg.defaults);
     this.state = {
       ...this.state,
       stage: targetStage,
-      params: { ...this.state.params, ...cfg.defaults },
+      params: nextParams,
       lampOn: nextLamp,
       contactProgress: cfg.defaultContactProgress,
       deviceGrowth: hasContinuousGrowth ? 0 : 1,
@@ -191,15 +246,33 @@ export class AppStore {
     if (key === 'lightFlux') {
       this.autoLampFromStage = true;
     }
+    let nextParams: AppParams = { ...this.state.params, [key]: value };
+    // Keep transportMode and equilibriumBalance / Eext mutually consistent!
+    if (key === 'transportMode') {
+      if (value === 'pure-diffusion') {
+        nextParams.equilibriumBalance = false;
+        nextParams.Eext = 0;
+      } else if (value === 'competition') {
+        nextParams.equilibriumBalance = false;
+        if (nextParams.Eext === 0) nextParams.Eext = 120;
+      } else if (value === 'equilibrium') {
+        nextParams.equilibriumBalance = true;
+      }
+    } else if (key === 'equilibriumBalance') {
+      nextParams.transportMode = value
+        ? 'equilibrium'
+        : nextParams.Eext !== 0
+          ? 'competition'
+          : 'pure-diffusion';
+    } else if (key === 'Eext' && this.state.stage === 'transport' && !nextParams.equilibriumBalance) {
+      nextParams.transportMode = Number(value) === 0 ? 'pure-diffusion' : 'competition';
+    }
     this.state = {
       ...this.state,
       lampOn: nextLamp,
       deviceGrowth: snapGrowth ? 1 : this.state.deviceGrowth,
       growthPlaying: snapGrowth ? false : this.state.growthPlaying,
-      params: {
-        ...this.state.params,
-        [key]: value,
-      },
+      params: nextParams,
     };
     this.emit(true);
   }
@@ -207,21 +280,57 @@ export class AppStore {
   toggleLamp(): void {
     const next = !this.state.lampOn;
     this.autoLampFromStage = false;
+    const isRecomb = this.state.stage === 'recombination';
     this.state = {
       ...this.state,
       lampOn: next,
       params:
-        this.state.stage === 'recombination' || this.state.stage === 'solar'
-          ? { ...this.state.params, lightFlux: next ? Math.max(0.5, this.state.params.lightFlux || 0.78) : 0 }
+        isRecomb || this.state.stage === 'solar'
+          ? {
+              ...this.state.params,
+              lightFlux: next ? Math.max(0.5, this.state.params.lightFlux || 0.78) : 0,
+              // Reset transient clock to t=0 on lamp switch so user watches real growth or decay!
+              ...(isRecomb ? { recombTime_us: 0.0 } : {}),
+            }
           : this.state.params,
     };
     this.emit(true);
   }
 
-  followCuriosityWormhole(targetStage: StageId, question: string): void {
-    const prevTrail = this.state.lawTrail;
-    const nextTrail = [...prevTrail, { stage: this.state.stage, question }];
+  /**
+   * Jumps to a target stage/track/step while saving the COMPLETE learning context
+   * (stage, zoom, trackIndex, stepIndex, expandedSymbols, diveStack, params, probeU, emergenceT, lampOn, contactProgress, deviceGrowth).
+   */
+  jumpWithContext(
+    targetStage: StageId,
+    label: string,
+    contextToSave: Omit<LearningContextSnapshot, 'params' | 'diveStack' | 'stage' | 'zoomScale' | 'probeU' | 'emergenceT' | 'lampOn' | 'contactProgress' | 'deviceGrowth' | 'label'> & {
+      label?: string;
+    },
+    target?: {
+      trackIndex?: number | null;
+      stepIndex?: number | null;
+      zoomScale?: number;
+      emergenceT?: number;
+    }
+  ): void {
+    const saved: LearningContextSnapshot = {
+      stage: this.state.stage,
+      zoomScale: this.state.zoomScale,
+      trackIndex: contextToSave.trackIndex,
+      stepIndex: contextToSave.stepIndex,
+      expandedSymbols: [...contextToSave.expandedSymbols],
+      diveStack: this.state.diveStack.map((d) => ({ ...d })),
+      params: { ...this.state.params },
+      probeU: this.state.probeU,
+      emergenceT: this.state.emergenceT,
+      lampOn: this.state.lampOn,
+      contactProgress: this.state.contactProgress,
+      deviceGrowth: this.state.deviceGrowth,
+      label: contextToSave.label ?? label,
+    };
     const cfg = getStageConfig(targetStage);
+    const inRing = (target?.zoomScale ?? this.state.zoomScale) < 0.32;
     this.state = {
       ...this.state,
       stage: targetStage,
@@ -229,19 +338,85 @@ export class AppStore {
       contactProgress: targetStage === 'pn' || targetStage === 'ms' ? 1 : cfg.defaultContactProgress,
       deviceGrowth: 1,
       growthPlaying: false,
-      zoomScale: 0.22,
+      zoomScale: target?.zoomScale ?? (inRing ? 0.20 : cfg.defaultZoom),
       probeU: cfg.defaultProbeU,
-      emergenceT: 0.92,
+      emergenceT: target?.emergenceT ?? (inRing ? 1.0 : 0.92),
       emergencePlaying: false,
       diveStack: [],
-      lawTrail: nextTrail,
+      lawTrail: [...this.state.lawTrail, { stage: this.state.stage, question: label }],
+      learningHistory: [...this.state.learningHistory, saved],
+      targetTrackIndex: target?.trackIndex ?? 0,
+      targetStepIndex: target?.stepIndex ?? 0,
+      targetExpandedSymbols: [],
       highlightedTarget: null,
       activeHandlePopover: null,
     };
     this.emit(true);
   }
 
+  /**
+   * Restores the exact previous learning scene (stage, track, step, expanded symbols, params, probe, zoom, lamp, etc.).
+   */
+  popLearningContext(): LearningContextSnapshot | null {
+    if (this.state.learningHistory.length === 0) return null;
+    const restored = this.state.learningHistory[this.state.learningHistory.length - 1];
+    const nextHistory = this.state.learningHistory.slice(0, -1);
+    const nextTrail = this.state.lawTrail.slice(0, Math.max(0, this.state.lawTrail.length - 1));
+    this.state = {
+      ...this.state,
+      stage: restored.stage,
+      zoomScale: restored.zoomScale,
+      params: { ...restored.params },
+      probeU: restored.probeU,
+      emergenceT: restored.emergenceT,
+      emergencePlaying: false,
+      lampOn: restored.lampOn,
+      contactProgress: restored.contactProgress,
+      deviceGrowth: restored.deviceGrowth,
+      growthPlaying: false,
+      diveStack: restored.diveStack.map((d) => ({ ...d })),
+      lawTrail: nextTrail,
+      learningHistory: nextHistory,
+      targetTrackIndex: restored.trackIndex,
+      targetStepIndex: restored.stepIndex,
+      targetExpandedSymbols: [...restored.expandedSymbols],
+      highlightedTarget: null,
+      activeHandlePopover: null,
+    };
+    this.emit(true);
+    return restored;
+  }
+
+  clearPendingJumpTarget(): void {
+    if (
+      this.state.targetTrackIndex === null &&
+      this.state.targetStepIndex === null &&
+      this.state.targetExpandedSymbols === null
+    ) {
+      return;
+    }
+    this.state = {
+      ...this.state,
+      targetTrackIndex: null,
+      targetStepIndex: null,
+      targetExpandedSymbols: null,
+    };
+  }
+
+  followCuriosityWormhole(targetStage: StageId, question: string): void {
+    this.jumpWithContext(
+      targetStage,
+      question,
+      { trackIndex: 0, stepIndex: 0, expandedSymbols: [], label: question },
+      { zoomScale: 0.22, emergenceT: 0.92 }
+    );
+  }
+
   popCuriosityWormhole(): void {
+    if (this.state.learningHistory.length > 0) {
+      this.popLearningContext();
+      return;
+    }
     if (this.state.lawTrail.length === 0) return;
     const nextTrail = this.state.lawTrail.slice(0, -1);
     const dest = this.state.lawTrail[this.state.lawTrail.length - 1].stage;

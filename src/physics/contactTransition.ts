@@ -6,6 +6,7 @@ export interface ContactTransitionState {
   gapNorm: number; // 0..1 visual separation gap between left and right halves
   leftFermi_eV: number;
   rightFermi_eV: number;
+  isQuasiStaticSchematic?: boolean; // true while 0 < progress < 1 (interpolation schematic, not transient Poisson!)
   collectorGapNorm?: number; // BJT PN->BJT N-collector docking gap (0..1)
   oxideGrowP?: number; // MOS SiO2 insulator growth progress (0..1)
   sdImplantP?: number; // MOSFET N+ source/drain implantation progress (0..1)
@@ -31,7 +32,8 @@ export function applyContactTransition(
   Vd: number,
   Eg: number,
   ecRelEfRight: number,
-  efRelEvLeft: number
+  efRelEvLeft: number,
+  eiOffset_eV = 0
 ): { spatial: SpatialSlice; contact: ContactTransitionState } {
   const p = Math.max(0, Math.min(1, contactProgress));
   if ((stage !== 'pn' && stage !== 'ms') || p >= 0.999) {
@@ -100,7 +102,7 @@ export function applyContactTransition(
     } else {
       ecFlat = Eg / 2;
       evFlat = -Eg / 2;
-      eiFlat = 0;
+      eiFlat = eiOffset_eV;
       efFlat = isRight ? rightFermiPre : leftFermiPre;
     }
 
@@ -152,6 +154,7 @@ export function applyContactTransition(
       gapNorm,
       leftFermi_eV: efp_eV[0],
       rightFermi_eV: efn_eV[N - 1],
+      isQuasiStaticSchematic: p < 0.999,
     },
   };
 }

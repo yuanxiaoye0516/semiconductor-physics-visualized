@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { computeDopingParticleSample, mapPhysicalDriftToDisplayU } from '../physics/silicon';
+import { RandomWalkEngine, type CrossingStats } from '../physics/randomWalkEngine';
 import type { PhysicsSnapshot } from '../physics/snapshot';
 import { getRoleHex, getThemeTokens } from '../theme/palette';
 
@@ -58,8 +59,8 @@ export class CarrierFieldSystem {
   private donorSites: { u: number; y: number; z: number }[] = [];
   private acceptorSites: { u: number; y: number; z: number }[] = [];
   private dummy = new THREE.Object3D();
-  private crossingRightCount = 12;
-  private crossingLeftCount = 3;
+  private randomWalk = new RandomWalkEngine(960, 20260401, 2.0e-7);
+  private lastWalkStats: CrossingStats = this.randomWalk.getStats();
 
   // Half-dimensions matching WaferMorphMesh
   readonly halfX = 3.2;
@@ -230,8 +231,31 @@ export class CarrierFieldSystem {
     );
   }
 
-  getCrossingStats(): { rightCount: number; leftCount: number } {
-    return { rightCount: this.crossingRightCount, leftCount: this.crossingLeftCount };
+  getCrossingStats(): {
+    rightCount: number;
+    leftCount: number;
+    netCount: number;
+    avgNetRatePerSec: number;
+    windowSeconds: number;
+    elapsedSeconds: number;
+    binCounts12: number[];
+    walkerCount: number;
+  } {
+    const s = this.lastWalkStats;
+    return {
+      rightCount: s.windowRight,
+      leftCount: s.windowLeft,
+      netCount: s.windowNet,
+      avgNetRatePerSec: s.avgNetRatePerSec,
+      windowSeconds: s.windowSeconds,
+      elapsedSeconds: s.elapsedSeconds,
+      binCounts12: s.binCounts12,
+      walkerCount: s.walkerCount,
+    };
+  }
+
+  getLiveBinCounts12(): number[] | null {
+    return this.lastWalkStats.binCounts12;
   }
 
   private randomParticle(): MobileParticle {
@@ -272,26 +296,32 @@ export class CarrierFieldSystem {
     const shiftX = (uVal: number) =>
       uVal * this.halfX + (uVal < 0 ? -gapShift : gapShift) + (uVal > 0.22 ? colGapShift : 0);
 
-    // Calibrate stable probe cross-section crossing tally directly from local left/right concentrations & T
+    // Stage IV: Genuine 1D random-walk + drift ensemble with real plane-crossing events & 12-bin counts (NO +3 hack!)
     const pu = snap.probe.u;
-    const nL = interpField(nArr, Math.max(-0.96, pu - 0.16));
-    const nR = interpField(nArr, Math.min(0.96, pu + 0.16));
-    const nMax = Math.max(1e6, ...nArr);
-    const speedGain = Math.sqrt(T / 300) * (1 + Math.max(0, 0.6 - 0.08 * Math.max(0, Math.log10(Math.max(1e15, snap.eq.Nd)) - 15)));
-    if (Math.abs(snap.probe.dnDx) < 1e10) {
-      const base = Math.max(8, Math.round(18 * speedGain));
-      this.crossingRightCount = base;
-      this.crossingLeftCount = base;
-    } else {
-      const rL = 0.22 + 0.78 * Math.pow(Math.max(0, nL / nMax), 0.45);
-      const rR = 0.22 + 0.78 * Math.pow(Math.max(0, nR / nMax), 0.45);
-      this.crossingRightCount = Math.max(2, Math.round(32 * rL * speedGain));
-      this.crossingLeftCount = Math.max(2, Math.round(32 * rR * speedGain));
-      if (snap.probe.dnDx < 0 && this.crossingRightCount <= this.crossingLeftCount) {
-        this.crossingRightCount = this.crossingLeftCount + 3;
-      } else if (snap.probe.dnDx > 0 && this.crossingLeftCount <= this.crossingRightCount) {
-        this.crossingLeftCount = this.crossingRightCount + 3;
-      }
+    const isTransport = stage === 'transport';
+    if (isTransport) {
+      const nLeft = nArr[0] ?? snap.eq.n0;
+      const nRight = nArr[nArr.length - 1] ?? snap.eq.n0;
+      const nMax = Math.max(1e6, ...nArr);
+      const isUniformZeroField =
+        Math.abs(snap.probe.dnDx) < 1e6 && Math.abs(snap.probe.Efield_Vcm) < 1e-6;
+      const boundaryMode =
+        snap.transport.selfConsistentEquilibrium || isUniformZeroField ? 'reflecting' : 'reservoir';
+      const vnCenter = snap.spatial.vn_cms
+        ? interpField(snap.spatial.vn_cms, 0)
+        : -snap.transport.muN * interpField(EArr, 0);
+      this.randomWalk.updateConfig({
+        D_cm2s: snap.transport.Dn,
+        vn_cms: vnCenter,
+        nLeft,
+        nRight,
+        profileFn: (uVal: number) => interpField(nArr, uVal) / nMax,
+        boundaryMode,
+        probeU: pu,
+        domainLengthCm: 40e-4,
+      });
+      this.randomWalk.step(dt);
+      this.lastWalkStats = this.randomWalk.getStats();
     }
 
     // Update theme-responsive emissives & tracer trail visibility for both dark and light paper
@@ -331,94 +361,110 @@ export class CarrierFieldSystem {
     for (let i = 0; i < MAX_ELECTRONS; i++) {
       const p = this.electrons[i];
       p.prevU = p.u;
-      const localDens = sampleDensityRatio(nArr, p.u);
 
-      // MOS/MOSFET surface confinement in strong inversion
+      const localDens = sampleDensityRatio(nArr, p.u);
       const isMosSurface =
         (stage === 'mos' && snap.mos?.regime === 'strong-inversion' && p.u > -0.25 && p.u < -0.02) ||
         (stage === 'mosfet' && (snap.mosfet?.Vgs ?? 0) > (snap.mosfet?.Vt ?? 1) && Math.abs(p.u) <= 0.72);
 
-      // Rejection / respawn bias toward higher-density regions
-      if (Math.random() > localDens * 1.05 && Math.random() < 0.08) {
-        const candU = Math.random() * 2 - 1;
-        if (sampleDensityRatio(nArr, candU) >= localDens) {
-          p.u = candU;
-          p.prevU = candU;
-          if (stage === 'mosfet' && (snap.mosfet?.Vgs ?? 0) > (snap.mosfet?.Vt ?? 1)) {
-            p.y = 0.65 + Math.random() * 0.25;
+      if (isTransport) {
+        // Drive visible electrons directly from the SAME random-walk ensemble counted by the 12 histogram bars!
+        p.u = this.randomWalk.u[i];
+        p.y = (this.randomWalk.y[i] / 0.85) * 0.78;
+        p.z = (this.randomWalk.z[i] / 0.85) * 0.72;
+        if ((p.prevU < pu && p.u >= pu) || (p.prevU >= pu && p.u < pu)) {
+          p.flash = 0.9;
+        } else {
+          p.flash = Math.max(0, p.flash - dt * 2.8);
+        }
+      } else {
+        // Rejection / respawn bias toward higher-density regions
+        if (Math.random() > localDens * 1.05 && Math.random() < 0.08) {
+          const candU = Math.random() * 2 - 1;
+          if (sampleDensityRatio(nArr, candU) >= localDens) {
+            p.u = candU;
+            p.prevU = candU;
+            if (stage === 'mosfet' && (snap.mosfet?.Vgs ?? 0) > (snap.mosfet?.Vt ?? 1)) {
+              p.y = 0.65 + Math.random() * 0.25;
+            }
           }
         }
-      }
 
-      // Exclude electrons from SiO2 oxide in MOS
-      if (stage === 'mos' && p.u >= -0.58 && p.u <= -0.25) {
-        p.u = p.u < -0.415 ? -0.7 : -0.15;
-        p.prevU = p.u;
-      }
+        // Exclude electrons from SiO2 oxide in MOS
+        if (stage === 'mos' && p.u >= -0.58 && p.u <= -0.25) {
+          p.u = p.u < -0.415 ? -0.7 : -0.15;
+          p.prevU = p.u;
+        }
 
-      // Local electric field drift: use physical signed velocity mapping when provided by solver (no early clamp!)
-      const vnArr = snap.spatial.vn_cms;
-      const E_local = interpField(EArr, p.u);
-      const driftU = vnArr
-        ? mapPhysicalDriftToDisplayU(interpField(vnArr, p.u))
-        : -Math.max(-1.6, Math.min(1.6, E_local / 3200));
-      const mosfetFlow =
-        stage === 'mosfet' && (snap.mosfet?.Vgs ?? 0) > (snap.mosfet?.Vt ?? 1)
-          ? 0.22 * Math.min(2.5, (snap.mosfet?.Vds ?? 0))
-          : stage === 'jfet' || stage === 'mesfet'
-            ? 0.2 * Math.min(2.5, snap.fet?.Vds ?? 0)
+        const vnArr = snap.spatial.vn_cms;
+        const E_local = interpField(EArr, p.u);
+        const driftU = vnArr
+          ? mapPhysicalDriftToDisplayU(interpField(vnArr, p.u))
+          : -Math.max(-1.6, Math.min(1.6, E_local / 3200));
+        const fetPinchedFlow =
+          (stage === 'jfet' || stage === 'mesfet') && snap.fet
+            ? snap.fet.operatingState === 'cutoff'
+              ? 0
+              : snap.fet.pinchedOff && p.u > 0.45
+                ? 0.95 * Math.min(2.5, Math.max(0.5, snap.fet.Vds))
+                : 0.22 * Math.min(2.5, Math.max(0, snap.fet.Vds))
             : 0;
+        const mosfetFlow =
+          stage === 'mosfet' && snap.mosfet && snap.mosfet.Vgs > snap.mosfet.Vt
+            ? snap.mosfet.regime === 'saturation' && p.u > 0.45
+              ? 0.95 * Math.min(2.5, Math.max(0.5, snap.mosfet.Vds))
+              : 0.22 * Math.min(2.5, Math.max(0, snap.mosfet.Vds))
+            : fetPinchedFlow;
 
-      // Random thermal scattering
-      const scattered = Math.random() < scatterRate * dt * 0.6;
-      if (scattered) {
-        p.vx = (Math.random() - 0.5) * 2.0 * thermalAmp;
-        p.vy = (Math.random() - 0.5) * 1.6 * thermalAmp;
-        p.vz = (Math.random() - 0.5) * 1.6 * thermalAmp;
-        if (highlightedTarget === 'scattering' || Math.random() < 0.22) {
-          p.flash = 0.85;
-        }
-        // Record collision vertex for zig-zag mean-free-path tracer trails
-        if (i < TRACER_COUNT) {
-          const hist = this.tracerHistories[i];
-          const curWorld = new THREE.Vector3(shiftX(p.u), p.y * this.halfY, p.z * this.halfZ);
-          for (let h = TRACER_HISTORY - 1; h > 1; h--) {
-            hist[h].copy(hist[h - 1]);
+        const scattered = Math.random() < scatterRate * dt * 0.6;
+        if (scattered) {
+          p.vx = (Math.random() - 0.5) * 2.0 * thermalAmp;
+          p.vy = (Math.random() - 0.5) * 1.6 * thermalAmp;
+          p.vz = (Math.random() - 0.5) * 1.6 * thermalAmp;
+          if (highlightedTarget === 'scattering' || Math.random() < 0.22) {
+            p.flash = 0.85;
           }
-          hist[1].copy(curWorld);
+          if (i < TRACER_COUNT) {
+            const hist = this.tracerHistories[i];
+            const curWorld = new THREE.Vector3(shiftX(p.u), p.y * this.halfY, p.z * this.halfZ);
+            for (let h = TRACER_HISTORY - 1; h > 1; h--) {
+              hist[h].copy(hist[h - 1]);
+            }
+            hist[1].copy(curWorld);
+          }
         }
-      }
-      p.flash = Math.max(0, p.flash - dt * 2.8);
+        p.flash = Math.max(0, p.flash - dt * 2.8);
 
-      p.u += (p.vx + driftU + mosfetFlow) * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
+        p.u += (p.vx + driftU + mosfetFlow) * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
 
-      if (isMosSurface && stage === 'mosfet') {
-        p.y = Math.max(0.55, Math.min(0.88, p.y));
+        if (isMosSurface && stage === 'mosfet') {
+          p.y = Math.max(0.55, Math.min(0.88, p.y));
+        }
+        if (p.u > 1) {
+          p.u = gapShift > 0.05 ? 0.05 : -1;
+          p.prevU = p.u;
+        }
+        if (p.u < -1) {
+          p.u = gapShift > 0.05 ? -0.05 : 1;
+          p.prevU = p.u;
+        }
+        if (gapShift > 0.05 && Math.abs(p.u) < 0.04) {
+          p.u = p.u < 0 ? -0.08 : 0.08;
+          p.prevU = p.u;
+          p.vx *= -1;
+        }
+        if (colGapShift > 0.05 && p.u > 0.16 && p.u < 0.28) {
+          p.u = p.u < 0.22 ? 0.14 : 0.30;
+          p.prevU = p.u;
+          p.vx *= -1;
+        }
+        if (p.y > 0.88 || p.y < -0.88) p.vy *= -1;
+        if (p.z > 0.88 || p.z < -0.88) p.vz *= -1;
+        p.y = Math.max(-0.88, Math.min(0.88, p.y));
+        p.z = Math.max(-0.88, Math.min(0.88, p.z));
       }
-      if (p.u > 1) {
-        p.u = gapShift > 0.05 ? 0.05 : -1;
-        p.prevU = p.u;
-      }
-      if (p.u < -1) {
-        p.u = gapShift > 0.05 ? -0.05 : 1;
-        p.prevU = p.u;
-      }
-      if (gapShift > 0.05 && Math.abs(p.u) < 0.04) {
-        p.u = p.u < 0 ? -0.08 : 0.08;
-        p.prevU = p.u;
-        p.vx *= -1;
-      }
-      if (colGapShift > 0.05 && p.u > 0.16 && p.u < 0.28) {
-        p.u = p.u < 0.22 ? 0.14 : 0.30;
-        p.prevU = p.u;
-        p.vx *= -1;
-      }
-      if (p.y > 0.88 || p.y < -0.88) p.vy *= -1;
-      if (p.z > 0.88 || p.z < -0.88) p.vz *= -1;
-      p.y = Math.max(-0.88, Math.min(0.88, p.y));
-      p.z = Math.max(-0.88, Math.min(0.88, p.z));
 
       // Keep tracer head tracking current position cleanly
       if (i < TRACER_COUNT) {
@@ -436,9 +482,15 @@ export class CarrierFieldSystem {
         ((p.prevU < pu && p.u >= pu) || (p.prevU > pu && p.u <= pu));
       const recombPulse = stage === 'recombination' && p.u > -0.7 && p.u < 0.2 && Math.random() < 0.015;
 
+      const recombScale =
+        stage === 'recombination'
+          ? Math.max(0.15, Math.min(1.0, snap.recomb.deltaC_live / Math.max(1, snap.recomb.deltaC_refSteady)))
+          : 1.0;
       const visibleCount = dopingSample
         ? Math.round(dopingSample.electrons * macroBodyFade)
-        : Math.floor(MAX_ELECTRONS * (0.25 + 0.75 * localDens) * macroBodyFade);
+        : isTransport
+          ? Math.floor(MAX_ELECTRONS * macroBodyFade) // keep all 240 visible ensemble walkers active so visual matches histogram!
+          : Math.floor(MAX_ELECTRONS * (0.25 + 0.75 * localDens) * recombScale * macroBodyFade);
       const hiddenByCut = p.z > zMaxAllowed;
       const exceedsBudget = dopingSample ? i >= visibleCount : i > visibleCount;
       if (exceedsBudget || hiddenByCut || (stage === 'mos' && p.u > -0.25 && snap.mos?.regime !== 'strong-inversion' && localDens < 0.15)) {
