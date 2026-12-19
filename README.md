@@ -2,6 +2,11 @@
 
 > 一张统一的跨尺度三维空间画布：把半导体物理的抽象推理、公式变形与器件演化，显化为可缩放、可剖切、可亲手推演的连续物理世界。
 
+## 在线演示与源码仓库
+
+- **在线交互网页**：https://yuanxiaoye0516.github.io/semiconductor-physics-visualized/
+- **GitHub 源码仓库**：https://github.com/yuanxiaoye0516/semiconductor-physics-visualized
+
 ---
 
 ## v8.0 核心升级亮点
@@ -83,7 +88,7 @@ npm run verify    # 无头 Chromium 全 13 幕、全推导轨、多视口巡检�
 npm run preview   # 本地预览构建产物
 ```
 
-> 说明：本 v8.0 科学审校版目前仅保存在本地仓库，**尚未推送至远程仓库或重新部署上线**。
+> 说明：已推送至 GitHub `main` 分支，可通过 GitHub Actions 自动构建并部署至 GitHub Pages。
 
 ---
 
