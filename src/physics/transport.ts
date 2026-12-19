@@ -1,4 +1,4 @@
-import { Q_E, thermalVoltage } from './constants';
+import { EPS_SI, Q_E, thermalVoltage } from './constants';
 import { solveEquilibriumCarriers } from './silicon';
 
 export interface TransportProfile {
@@ -6,6 +6,7 @@ export interface TransportProfile {
   u: number[]; // normalized axis [-1, 1]
   n: number[]; // cm^-3
   p: number[]; // cm^-3
+  rho_Ccm3: number[]; // C/cm^3 (consistent with Poisson: EPS_SI * dE/dx)
   dnDx: number[]; // cm^-4
   dpDx: number[]; // cm^-4
   Sn: number[]; // cm^-2 s^-1 (electron diffusion flux)
@@ -16,6 +17,8 @@ export interface TransportProfile {
   JpDrift: number[]; // A/cm^2
   Jtotal: number[]; // A/cm^2
   Efield: number[]; // V/cm
+  vn_cms: number[]; // signed electron drift velocity (-muN * E) cm/s
+  vp_cms: number[]; // signed hole drift velocity (+muP * E) cm/s
   psi: number[]; // V
   ec: number[]; // eV
   ev: number[]; // eV
@@ -41,6 +44,7 @@ export interface TransportInput {
   lightFlux: number; // 0..1 optical generation on left side (u = -1)
   tauN_us: number; // minority/excess carrier lifetime in us
   equilibriumBalance: boolean; // If true: non-uniform doping self-built field balances diffusion (J_n = 0)
+  uniformPhotoDeltaN?: number; // Optional uniform excess pair density from diegetic lamp
   samples?: number;
 }
 
@@ -66,9 +70,12 @@ export function solveTransport(input: TransportInput): TransportProfile {
   const pArr: number[] = [];
   const Efield: number[] = [];
 
-  const nBase = Math.max(eq.n0, 1e10);
-  const pBase = Math.max(eq.p0, 1e10);
-  const deltaPeak = input.lightFlux * Math.max(0.25 * Math.min(nBase, pBase), 2e14);
+  const nBase = eq.n0;
+  const pBase = eq.p0;
+  const grad = Math.max(0, input.gradStrength);
+  const alpha = input.equilibriumBalance ? 1.6 * grad : 0;
+  const photoUniform = Math.max(0, input.uniformPhotoDeltaN ?? 0);
+  const deltaPeak = input.lightFlux > 0 ? input.lightFlux * Math.max(0.25 * Math.min(nBase, pBase), 2e14) : 0;
 
   for (let i = 0; i < N; i++) {
     const u = -1 + (2 * i) / (N - 1);
@@ -80,24 +87,26 @@ export function solveTransport(input: TransportInput): TransportProfile {
     if (input.equilibriumBalance) {
       // Non-uniform n-type doping profile: n0(x) = nBase * exp(-alpha * u)
       // Built-in field E(x) = -(kT/q) * (1/n0) dn0/dx = +Vt * alpha / (L_cm/2)
-      const alpha = 1.6 * Math.max(0.15, input.gradStrength);
       const n0x = nBase * Math.exp(-alpha * u);
-      const p0x = (eq.ni * eq.ni) / Math.max(1e-12, n0x);
-      nArr.push(n0x);
-      pArr.push(p0x);
+      const p0x = n0x > 0 ? (eq.ni * eq.ni) / n0x : eq.p0;
+      nArr.push(n0x + photoUniform);
+      pArr.push(p0x + photoUniform);
       // Force balance: Jn_drift + Jn_diff = 0 => E(x) = +Vt * alpha / (L_cm / 2)
       Efield.push((Vt * alpha) / (0.5 * L_cm));
     } else {
       // Graded concentration + optical injection on left side decaying with L_n
-      const gradFactor = 1 + input.gradStrength * 2.2 * (0.5 * (1 - u));
-      const excess = deltaPeak * Math.exp(-xFromLeft / Math.max(1e-5, Ln_cm));
+      const gradFactor = 1 + grad * 2.2 * (0.5 * (1 - u));
+      const excess = (deltaPeak > 0 ? deltaPeak * Math.exp(-xFromLeft / Math.max(1e-5, Ln_cm)) : 0) + photoUniform;
       nArr.push(nBase * gradFactor + excess);
-      pArr.push(pBase * (input.lightFlux > 0 ? 1 : 1 + input.gradStrength * 0.3 * (0.5 * (1 + u))) + excess);
+      pArr.push(pBase * (input.lightFlux > 0 ? 1 : 1 + grad * 0.3 * (0.5 * (1 + u))) + excess);
       Efield.push(input.Eext);
     }
   }
 
   const dx_cm = L_cm / (N - 1);
+  const rho_Ccm3: number[] = [];
+  const vn_cms: number[] = [];
+  const vp_cms: number[] = [];
   const dnDx: number[] = [];
   const dpDx: number[] = [];
   const Sn: number[] = [];
@@ -112,7 +121,11 @@ export function solveTransport(input: TransportInput): TransportProfile {
   for (let i = 0; i < N; i++) {
     let dndx: number;
     let dpdx: number;
-    if (i === 0) {
+    if (input.equilibriumBalance && photoUniform === 0) {
+      // Exact analytical derivatives for exponential equilibrium profile (Jn_drift + Jn_diff === 0 everywhere)
+      dndx = alpha === 0 ? 0 : (-alpha / (0.5 * L_cm)) * nArr[i];
+      dpdx = alpha === 0 ? 0 : (alpha / (0.5 * L_cm)) * pArr[i];
+    } else if (i === 0) {
       dndx = (nArr[1] - nArr[0]) / dx_cm;
       dpdx = (pArr[1] - pArr[0]) / dx_cm;
     } else if (i === N - 1) {
@@ -125,15 +138,28 @@ export function solveTransport(input: TransportInput): TransportProfile {
     dnDx.push(dndx);
     dpDx.push(dpdx);
 
+    // Space-charge density strictly from Poisson's law: rho = epsilon_s * dE/dx
+    let dEdx: number;
+    if (i === 0) {
+      dEdx = (Efield[1] - Efield[0]) / dx_cm;
+    } else if (i === N - 1) {
+      dEdx = (Efield[N - 1] - Efield[N - 2]) / dx_cm;
+    } else {
+      dEdx = (Efield[i + 1] - Efield[i - 1]) / (2 * dx_cm);
+    }
+    rho_Ccm3.push(dEdx === 0 ? 0 : EPS_SI * dEdx);
+    vn_cms.push(Efield[i] === 0 ? 0 : -eq.muN * Efield[i]);
+    vp_cms.push(Efield[i] === 0 ? 0 : eq.muP * Efield[i]);
+
     // S_n = -D_n dn/dx, S_p = -D_p dp/dx
-    const sn = -eq.Dn * dndx;
-    const sp = -eq.Dp * dpdx;
+    const sn = dndx === 0 ? 0 : -eq.Dn * dndx;
+    const sp = dpdx === 0 ? 0 : -eq.Dp * dpdx;
     Sn.push(sn);
     Sp.push(sp);
 
     // J_n,diff = (-q) * S_n = +q D_n dn/dx; J_p,diff = (+q) * S_p = -q D_p dp/dx
-    const jndiff = -Q_E * sn;
-    const jpdiff = Q_E * sp;
+    const jndiff = sn === 0 ? 0 : -Q_E * sn;
+    const jpdiff = sp === 0 ? 0 : Q_E * sp;
     JnDiff.push(jndiff);
     JpDiff.push(jpdiff);
 
@@ -162,8 +188,8 @@ export function solveTransport(input: TransportInput): TransportProfile {
     ei.push(eiVal);
     ec.push(eiVal + eq.Eg / 2);
     ev.push(eiVal - eq.Eg / 2);
-    efn.push(eiVal + Vt * Math.log(Math.max(1e-12, nArr[i]) / eq.ni));
-    efp.push(eiVal - Vt * Math.log(Math.max(1e-12, pArr[i]) / eq.ni));
+    efn.push(eiVal + Vt * Math.log(Math.max(Number.MIN_VALUE, nArr[i]) / eq.ni));
+    efp.push(eiVal - Vt * Math.log(Math.max(Number.MIN_VALUE, pArr[i]) / eq.ni));
   }
 
   return {
@@ -171,6 +197,7 @@ export function solveTransport(input: TransportInput): TransportProfile {
     u: uArr,
     n: nArr,
     p: pArr,
+    rho_Ccm3,
     dnDx,
     dpDx,
     Sn,
@@ -181,6 +208,8 @@ export function solveTransport(input: TransportInput): TransportProfile {
     JpDrift,
     Jtotal,
     Efield,
+    vn_cms,
+    vp_cms,
     psi,
     ec,
     ev,

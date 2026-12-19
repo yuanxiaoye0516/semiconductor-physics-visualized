@@ -18,10 +18,13 @@ export class DiamondLattice3D {
   private livePositions: THREE.Vector3[] = [];
   private bonds: BondPair[] = [];
   private centralAtomIdx = 0;
+  private secondaryAtomIdx = 0;
 
   private atomMesh: THREE.InstancedMesh;
   private bondMesh: THREE.InstancedMesh;
   private impurityMesh: THREE.Mesh;
+  private secondaryImpurityMesh: THREE.Mesh;
+  private boundCarrierMesh: THREE.Mesh;
   private holeRingMesh: THREE.Mesh;
   private relayElectronMesh: THREE.Mesh;
   private freeElectronsMesh: THREE.InstancedMesh;
@@ -71,13 +74,22 @@ export class DiamondLattice3D {
       }
     }
 
-    // Find central atom closest to (0,0,0)
+    // Find central atom closest to (0,0,0) and a well-separated secondary atom for compensation display
     let bestDist = Infinity;
     this.basePositions.forEach((p, idx) => {
       const d = p.length();
       if (d < bestDist) {
         bestDist = d;
         this.centralAtomIdx = idx;
+      }
+    });
+    let bestSecDist = -1;
+    this.basePositions.forEach((p, idx) => {
+      if (idx === this.centralAtomIdx) return;
+      const d = p.distanceTo(this.basePositions[this.centralAtomIdx]);
+      if (d > 0.72 * a && d < 1.25 * a && d > bestSecDist) {
+        bestSecDist = d;
+        this.secondaryAtomIdx = idx;
       }
     });
 
@@ -110,7 +122,7 @@ export class DiamondLattice3D {
     });
     this.bondMesh = new THREE.InstancedMesh(bondGeo, bondMat, Math.max(1, this.bonds.length));
 
-    // Impurity highlight halo at central atom
+    // Impurity highlight halo at central atom + secondary impurity & bound carrier bead
     this.impurityMesh = new THREE.Mesh(
       new THREE.SphereGeometry(0.145, 22, 18),
       new THREE.MeshStandardMaterial({
@@ -120,6 +132,28 @@ export class DiamondLattice3D {
         roughness: 0.3,
       })
     );
+    this.secondaryImpurityMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 20, 16),
+      new THREE.MeshStandardMaterial({
+        color: 0x9d7cd8,
+        emissive: 0x412c69,
+        emissiveIntensity: 0.55,
+        roughness: 0.35,
+      })
+    );
+    this.secondaryImpurityMesh.visible = false;
+
+    const initRolePre = getRoleHex(false);
+    this.boundCarrierMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.042, 12, 10),
+      new THREE.MeshStandardMaterial({
+        color: initRolePre.electron,
+        emissive: initRolePre.electron,
+        emissiveIntensity: 0.5,
+        roughness: 0.28,
+      })
+    );
+    this.boundCarrierMesh.visible = false;
 
     // Terracotta hole ring orbiting/hopping on covalent bond + counter-hopping covalent relay electron
     const initRole = getRoleHex(false);
@@ -177,6 +211,8 @@ export class DiamondLattice3D {
       this.atomMesh,
       this.bondMesh,
       this.impurityMesh,
+      this.secondaryImpurityMesh,
+      this.boundCarrierMesh,
       this.holeRingMesh,
       this.relayElectronMesh,
       this.freeElectronsMesh,
@@ -221,6 +257,13 @@ export class DiamondLattice3D {
     (this.bondFlashesMesh.material as THREE.MeshBasicMaterial).color.setHex(roleHex.electron);
     (this.impurityMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.45 * theme.emissiveScale;
 
+    const isDopingStage = snap.stage === 'doping';
+    const hasCompBoth = isDopingStage && snap.eq.Nd > 0 && snap.eq.Na > 0;
+    (this.boundCarrierMesh.material as THREE.MeshStandardMaterial).color.setHex(roleHex.electron);
+    (this.boundCarrierMesh.material as THREE.MeshStandardMaterial).emissive.setHex(roleHex.electron);
+    (this.boundCarrierMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.45 * theme.emissiveScale;
+    (this.secondaryImpurityMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.45 * theme.emissiveScale;
+
     // 1. Update thermally vibrating Si atoms (scaled by interatomic spacing r/r0)
     for (let i = 0; i < this.basePositions.length; i++) {
       const b = this.basePositions[i];
@@ -231,18 +274,67 @@ export class DiamondLattice3D {
       this.livePositions[i].set(b.x * spacing + dx, b.y * spacing + dy, b.z * spacing + dz);
 
       this.dummy.position.copy(this.livePositions[i]);
-      const isCentral = i === this.centralAtomIdx && kind !== 'intrinsic';
-      this.dummy.scale.setScalar(isCentral ? 0.001 : 1.0);
+      const hideForPrimary = i === this.centralAtomIdx && (isDopingStage ? snap.eq.Nd > 0 || snap.eq.Na > 0 : kind !== 'intrinsic');
+      const hideForSecondary = i === this.secondaryAtomIdx && hasCompBoth;
+      this.dummy.scale.setScalar(hideForPrimary || hideForSecondary ? 0.001 : 1.0);
       this.dummy.updateMatrix();
       this.atomMesh.setMatrixAt(i, this.dummy.matrix);
     }
     this.atomMesh.instanceMatrix.needsUpdate = true;
 
-    // 2. Central substitutional impurity atom
+    // 2. Stationary substitutional impurity atom(s) & bound/accepted covalent electrons
     const centerPos = this.livePositions[this.centralAtomIdx];
     this.impurityMesh.position.copy(centerPos);
     const impMat = this.impurityMesh.material as THREE.MeshStandardMaterial;
-    if (kind === 'intrinsic' || kind === 'oxide' || kind === 'metal') {
+    const secMat = this.secondaryImpurityMesh.material as THREE.MeshStandardMaterial;
+    this.secondaryImpurityMesh.visible = false;
+    this.boundCarrierMesh.visible = false;
+
+    if (isDopingStage) {
+      const hasD = snap.eq.Nd > 0;
+      const hasA = snap.eq.Na > 0;
+      if (!hasD && !hasA) {
+        this.impurityMesh.visible = false;
+      } else if (hasD && hasA) {
+        // Compensated: P site at center, B site at secondaryAtomIdx (both strictly fixed on lattice!)
+        this.impurityMesh.visible = true;
+        const dIonized = snap.eq.ionRatioD >= 0.5;
+        impMat.color.setHex(dIonized ? roleHex.donor : roleHex.lattice);
+        impMat.emissive.setHex(dIonized ? roleHex.donor : roleHex.lattice);
+
+        this.secondaryImpurityMesh.visible = true;
+        this.secondaryImpurityMesh.position.copy(this.livePositions[this.secondaryAtomIdx]);
+        const aIonized = snap.eq.ionRatioA >= 0.5;
+        secMat.color.setHex(aIonized ? roleHex.acceptor : roleHex.lattice);
+        secMat.emissive.setHex(aIonized ? roleHex.acceptor : roleHex.lattice);
+      } else if (hasA) {
+        // P-type Boron: fixed substitutional acceptor (never drifts as a free electron!)
+        this.impurityMesh.visible = true;
+        const aIonized = snap.eq.ionRatioA >= 0.5;
+        impMat.color.setHex(aIonized ? roleHex.acceptor : roleHex.lattice);
+        impMat.emissive.setHex(aIonized ? roleHex.acceptor : roleHex.lattice);
+        if (aIonized) {
+          // Captured valence electron locked onto Boron's covalent bond -> fixed B- ion
+          this.boundCarrierMesh.visible = true;
+          this.boundCarrierMesh.position.set(centerPos.x + 0.16, centerPos.y + 0.10, centerPos.z + 0.08);
+        }
+      } else {
+        // N-type Phosphorus
+        this.impurityMesh.visible = true;
+        const dIonized = snap.eq.ionRatioD >= 0.5;
+        impMat.color.setHex(dIonized ? roleHex.donor : roleHex.lattice);
+        impMat.emissive.setHex(dIonized ? roleHex.donor : roleHex.lattice);
+        if (!dIonized) {
+          // Freeze-out: 5th valence electron remains loosely bound orbiting neutral P^0
+          this.boundCarrierMesh.visible = true;
+          this.boundCarrierMesh.position.set(
+            centerPos.x + Math.cos(time * 3.2) * 0.24,
+            centerPos.y + Math.sin(time * 2.7) * 0.18,
+            centerPos.z + Math.sin(time * 3.2) * 0.24
+          );
+        }
+      }
+    } else if (kind === 'intrinsic' || kind === 'oxide' || kind === 'metal') {
       this.impurityMesh.visible = false;
     } else if (kind === 'p-neutral' || kind === 'inversion') {
       this.impurityMesh.visible = true;
@@ -275,39 +367,58 @@ export class DiamondLattice3D {
 
     // 4. Valence-bond hopping hole + opposite-direction covalent electron relay bead
     const isFrozenIntrinsic = kind === 'intrinsic' && T < 85 && !snap.photo.lampOn;
-    const showHole =
-      !isFrozenIntrinsic &&
-      (kind === 'p-neutral' ||
-        (kind === 'intrinsic' && (T > 340 || snap.photo.lampOn)) ||
-        snap.probe.p_cm3 > snap.probe.n_cm3 * 0.2);
+    const isFrozenAcceptor = isDopingStage && snap.eq.Na > 0 && snap.eq.Nd === 0 && snap.eq.ionRatioA < 0.5;
+    const showHole = isDopingStage
+      ? snap.probe.p_cm3 >= 1e12 || snap.eq.Na > 0 || snap.photo.lampOn
+      : !isFrozenIntrinsic &&
+        (kind === 'p-neutral' ||
+          (kind === 'intrinsic' && (T > 340 || snap.photo.lampOn)) ||
+          snap.probe.p_cm3 > snap.probe.n_cm3 * 0.2);
     this.holeRingMesh.visible = showHole && this.bonds.length > 0 && spacing < 1.75;
-    this.relayElectronMesh.visible = this.holeRingMesh.visible;
+    this.relayElectronMesh.visible = this.holeRingMesh.visible && !isFrozenAcceptor;
     if (this.holeRingMesh.visible) {
-      this.holeHopTimer += dt * (0.95 + Math.abs(snap.probe.Efield_Vcm) / 1400);
-      if (this.holeHopTimer >= 1) {
-        this.holeHopTimer = 0;
-        this.holeBondIdx = (this.holeBondIdx + 7) % this.bonds.length;
+      if (isFrozenAcceptor) {
+        // Un-ionized B^0 holds its empty acceptor state beside the fixed Boron atom
+        this.holeRingMesh.position.set(centerPos.x - 0.16, centerPos.y + 0.12, centerPos.z + 0.08);
+        this.holeRingMesh.lookAt(centerPos);
+      } else {
+        this.holeHopTimer += dt * (0.95 + Math.abs(snap.probe.Efield_Vcm) / 1400);
+        if (this.holeHopTimer >= 1) {
+          this.holeHopTimer = 0;
+          this.holeBondIdx = (this.holeBondIdx + 7) % this.bonds.length;
+        }
+        const b = this.bonds[this.holeBondIdx];
+        const pa = this.livePositions[b.a];
+        const pb = this.livePositions[b.b];
+        const hopU = 0.2 + 0.6 * (0.5 + 0.5 * Math.sin(time * 4.2));
+        this.holeRingMesh.position.lerpVectors(pa, pb, hopU);
+        this.holeRingMesh.lookAt(pa);
+        // Covalent electron visibly slides in the opposite direction to fill the hole!
+        this.relayElectronMesh.position.lerpVectors(pb, pa, hopU);
       }
-      const b = this.bonds[this.holeBondIdx];
-      const pa = this.livePositions[b.a];
-      const pb = this.livePositions[b.b];
-      const hopU = 0.2 + 0.6 * (0.5 + 0.5 * Math.sin(time * 4.2));
-      this.holeRingMesh.position.lerpVectors(pa, pb, hopU);
-      this.holeRingMesh.lookAt(pa);
-      // Covalent electron visibly slides in the opposite direction to fill the hole!
-      this.relayElectronMesh.position.lerpVectors(pb, pa, hopU);
     }
 
-    // 5. Interstitial free electrons (0 at ~0 K intrinsic insulator baseline!)
+    // 5. Interstitial free electrons (consistent with unified n_cm3 state!)
     let activeElectrons = 2;
-    if (isFrozenIntrinsic) activeElectrons = 0;
+    if (isDopingStage) {
+      if (snap.photo.lampOn) {
+        activeElectrons = 4;
+      } else if (snap.probe.n_cm3 < 1e13) {
+        activeElectrons = 0;
+      } else {
+        activeElectrons = Math.max(1, Math.min(10, Math.round((Math.log10(snap.probe.n_cm3) - 12.5) * 1.8)));
+      }
+    } else if (isFrozenIntrinsic) activeElectrons = 0;
     else if (kind === 'n-neutral' || kind === 'channel') activeElectrons = 10;
     else if (kind === 'inversion') activeElectrons = 16;
     else if (kind === 'depletion') activeElectrons = 1;
     else if (kind === 'intrinsic') activeElectrons = snap.photo.lampOn ? 7 : T > 380 ? 5 : 2;
     else if (kind === 'p-neutral') activeElectrons = snap.photo.lampOn ? 4 : 1;
 
-    const driftX = -Math.max(-2.0, Math.min(2.0, snap.probe.Efield_Vcm / 3500));
+    const driftX =
+      snap.stage === 'drift'
+        ? snap.drift.vn_cms * 2.2e-7
+        : -Math.max(-2.0, Math.min(2.0, snap.probe.Efield_Vcm / 3500));
     const thermalSpeed = 0.75 * Math.sqrt(T / 300);
 
     for (let i = 0; i < this.freeElectronState.length; i++) {

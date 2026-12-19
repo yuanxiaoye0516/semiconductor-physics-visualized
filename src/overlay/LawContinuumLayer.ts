@@ -1115,6 +1115,19 @@ export class LawContinuumLayer {
 
     stepRow.append(prevBtn, dots, resetBtn);
 
+    if (step.advancedNote) {
+      const advFold = document.createElement('details');
+      advFold.className = 'tactile-advanced-fold';
+      const sum = document.createElement('summary');
+      sum.textContent = '进阶边界';
+      const pop = document.createElement('div');
+      pop.className = 'tactile-advanced-popover';
+      renderRichText(pop, step.advancedNote);
+      advFold.append(sum, pop);
+      advFold.addEventListener('click', (e) => e.stopPropagation());
+      stepRow.appendChild(advFold);
+    }
+
     const cond = document.createElement('div');
     cond.className = 'tactile-condition';
     renderRichText(cond, step.conditionWhisper);

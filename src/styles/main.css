@@ -587,6 +587,44 @@ body,
   pointer-events: auto;
 }
 
+.doping-ghost-toolbar {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 5px;
+  background: var(--bg-pill);
+  border: 1px solid var(--border-warm);
+  border-radius: 99px;
+  backdrop-filter: blur(8px);
+}
+
+.dg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dg-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 99px;
+  color: var(--ink-muted);
+  font-size: 9.8px;
+  padding: 1px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dg-btn:hover,
+.dg-btn.active {
+  color: var(--ink-ivory);
+  border-color: var(--border-strong);
+  background: rgba(138, 133, 123, 0.14);
+}
+
 .trace-ghost-wrap canvas {
   display: block;
   background: var(--bg-pill);
@@ -888,6 +926,51 @@ body,
 
 .ouro-bridge-name {
   font-weight: 600;
+}
+
+.tactile-advanced-fold {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.tactile-advanced-fold > summary {
+  list-style: none;
+  background: transparent;
+  color: var(--ink-muted);
+  border: 1px solid var(--border-warm);
+  border-radius: 99px;
+  padding: 2px 8px;
+  font-size: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tactile-advanced-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.tactile-advanced-fold[open] > summary,
+.tactile-advanced-fold > summary:hover {
+  color: var(--ink-ivory);
+  border-color: var(--border-strong);
+}
+
+.tactile-advanced-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(360px, 76vw);
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-soft);
+  color: var(--ink-ivory);
+  font-size: 10.5px;
+  line-height: 1.5;
+  z-index: 40;
 }
 
 .ouro-bridge-detail {

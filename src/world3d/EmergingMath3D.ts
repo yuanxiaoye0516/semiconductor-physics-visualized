@@ -95,6 +95,8 @@ export class EmergingMath3D {
     ecRight: [number, number, number];
     evLeft: [number, number, number];
     evRight: [number, number, number];
+    eiY: number;
+    efY: number;
     edY: number;
     eaY: number;
   } | null = null;
@@ -764,9 +766,16 @@ export class EmergingMath3D {
 
     // Bug C: Lock [-0.78, +0.78] for doping/lattice so E_F moves relative to fixed Ec/Ev.
     // Bug G: Exclude SiO2's 9 eV gap from Y-scaling so Si's 1.12 eV band bending stays crisp.
+    // Drift display-only tilt scaling: compress huge linear potential drops visually while keeping snap.spatial exact!
     let eMin = -0.78;
     let eMaxBand = 0.78;
-    if (stage !== 'doping' && stage !== 'lattice') {
+    let driftTiltVisScale = 1.0;
+    if (stage === 'drift') {
+      eMin = -1.35;
+      eMaxBand = 1.35;
+      const psiMax = Math.abs(snap.spatial.psi_V[snap.spatial.psi_V.length - 1] ?? 0);
+      driftTiltVisScale = psiMax > 1e-9 ? (0.68 * Math.asinh(psiMax / 0.35)) / psiMax : 1.0;
+    } else if (stage !== 'doping' && stage !== 'lattice') {
       const sampleE: number[] = [];
       for (let k = 0; k < snap.spatial.u.length; k++) {
         if (snap.spatial.u[k] >= semiStartU - 1e-4) {
@@ -805,14 +814,32 @@ export class EmergingMath3D {
       const evRef0 = mapBandY(interpArr(snap.spatial.ev_eV, 0));
       const midBandY = 0.5 * (ecRef0 + evRef0);
 
+      const efnRef = snap.spatial.efn_eV[Math.floor(snap.spatial.efn_eV.length / 2)] ?? snap.eq.ef_eV;
+      const efpRef = snap.spatial.efp_eV[Math.floor(snap.spatial.efp_eV.length / 2)] ?? snap.eq.ef_eV;
+
       for (let i = 0; i < CURVE_SAMPLES; i++) {
         const u = semiStartU + (i / (CURVE_SAMPLES - 1)) * (0.96 - semiStartU);
         const x = shiftX(u);
-        let ecY = mapBandY(interpArr(snap.spatial.ec_eV, u));
-        let evY = mapBandY(interpArr(snap.spatial.ev_eV, u));
-        const eiY = mapBandY(interpArr(snap.spatial.ei_eV, u));
-        const efnY = mapBandY(interpArr(snap.spatial.efn_eV, u));
-        const efpY = mapBandY(interpArr(snap.spatial.efp_eV, u));
+        let ecY: number;
+        let evY: number;
+        let eiY: number;
+        let efnY: number;
+        let efpY: number;
+        if (stage === 'drift') {
+          // Rendering-only coordinate scaling keeps Eg crisp & slope strictly monotonic in E without mutating snap.spatial
+          const visShift = interpArr(snap.spatial.psi_V, u) * driftTiltVisScale;
+          ecY = mapBandY(snap.eq.ec_eV - visShift);
+          evY = mapBandY(snap.eq.ev_eV - visShift);
+          eiY = mapBandY(snap.eq.ei_eV - visShift);
+          efnY = mapBandY(efnRef - visShift);
+          efpY = mapBandY(efpRef - visShift);
+        } else {
+          ecY = mapBandY(interpArr(snap.spatial.ec_eV, u));
+          evY = mapBandY(interpArr(snap.spatial.ev_eV, u));
+          eiY = mapBandY(interpArr(snap.spatial.ei_eV, u));
+          efnY = mapBandY(interpArr(snap.spatial.efn_eV, u));
+          efpY = mapBandY(interpArr(snap.spatial.efp_eV, u));
+        }
 
         if (isLatticeBand) {
           const localSplit = clamp01(latticeSplitP * 1.45 - (u + 1) * 0.16);
@@ -863,8 +890,8 @@ export class EmergingMath3D {
       }
 
       if (stage === 'doping' && showBands) {
-        const ec0 = snap.spatial.ec_eV[0];
-        const ev0 = snap.spatial.ev_eV[0];
+        const ec0 = snap.eq.ec_eV;
+        const ev0 = snap.eq.ev_eV;
         const ecY0 = mapBandY(ec0);
         const evY0 = mapBandY(ev0);
         const xL = shiftX(-0.94);
@@ -874,8 +901,10 @@ export class EmergingMath3D {
           ecRight: [xR, ecY0, 0.22],
           evLeft: [xL, evY0, 0.22],
           evRight: [xR, evY0, 0.22],
-          edY: mapBandY(ec0 - 0.044),
-          eaY: mapBandY(ev0 + 0.045),
+          eiY: mapBandY(snap.eq.ei_eV),
+          efY: mapBandY(snap.eq.ef_eV),
+          edY: mapBandY(snap.eq.ed_eV),
+          eaY: mapBandY(snap.eq.ea_eV),
         };
       }
 
@@ -919,7 +948,7 @@ export class EmergingMath3D {
       const bOp = showBands ? Math.max(0.15, bandAlpha) * curveFade : 0;
       (this.ecLine.material as THREE.LineBasicMaterial).opacity = 0.95 * bOp;
       (this.evLine.material as THREE.LineBasicMaterial).opacity = 0.9 * bOp;
-      (this.eiLine.material as THREE.LineBasicMaterial).opacity = 0.34 * bOp;
+      (this.eiLine.material as THREE.LineBasicMaterial).opacity = (stage === 'doping' ? 0.58 : 0.34) * bOp;
       (this.splitLeadUpper.material as THREE.LineBasicMaterial).opacity = 0.95 * bOp;
       (this.splitLeadLower.material as THREE.LineBasicMaterial).opacity = 0.9 * bOp;
       (this.bandFillMesh.material as THREE.MeshBasicMaterial).opacity = (lampOn ? 0.05 : 0.07) * bOp;

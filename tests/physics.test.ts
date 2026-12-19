@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { Q_E, thermalVoltage } from '../src/physics/constants';
-import { bandgapSi, intrinsicCarrierSi, solveDriftScattering, solveEquilibriumCarriers } from '../src/physics/silicon';
+import { EPS_SI, Q_E, thermalVoltage } from '../src/physics/constants';
+import {
+  bandgapSi,
+  computeDopingParticleSample,
+  describeDopingRegime,
+  DRIFT_BAR_LENGTH_CM,
+  intrinsicCarrierSi,
+  mapPhysicalDriftToDisplayU,
+  solveCompleteIonization,
+  solveDriftScattering,
+  solveEquilibriumCarriers,
+} from '../src/physics/silicon';
 import { solveTransport } from '../src/physics/transport';
 import { solvePNJunction } from '../src/physics/pnJunction';
 import { solveBJT } from '../src/physics/bjt';
@@ -19,8 +29,9 @@ describe('Semiconductor Physics Engine Verification', () => {
     expect(Eg).toBeLessThan(1.13);
 
     const ni = intrinsicCarrierSi(300);
-    expect(ni).toBeGreaterThan(1.0e10);
-    expect(ni).toBeLessThan(2.0e10);
+    // With Nc=2.8e19(T/300)^1.5, Nv=1.04e19(T/300)^1.5, Eg(300K)=1.12422 eV -> ni(300K) ≈ 6.117e9 cm^-3
+    expect(ni).toBeGreaterThan(5.0e9);
+    expect(ni).toBeLessThan(1.5e10);
 
     const eq = solveEquilibriumCarriers(1e16, 0, 300);
     expect(eq.n0 * eq.p0).toBeCloseTo(eq.ni * eq.ni, -15);
@@ -308,5 +319,262 @@ describe('Semiconductor Physics Engine Verification', () => {
     expect(sc300.Pmax_mWcm2).toBeGreaterThan(5);
     expect(sc300.FF).toBeGreaterThan(0.65);
     expect(sc350.Voc_V).toBeLessThan(sc300.Voc_V);
+  });
+
+  it('matches Module ② P-type benchmark at T=397K, NA=1e16, ND=0 within <0.1% relative error', () => {
+    const eq = solveEquilibriumCarriers(0, 1e16, 397);
+    const relErr = (actual: number, ref: number) => Math.abs(actual - ref) / ref;
+
+    expect(relErr(eq.ni, 2.79445e12)).toBeLessThan(0.001);
+    expect(relErr(eq.p0, 9.90759e15)).toBeLessThan(0.001);
+    expect(relErr(eq.n0, 7.88181e8)).toBeLessThan(0.001);
+    expect(relErr(eq.ionRatioA * 100, 99.076)).toBeLessThan(0.001);
+    expect(Math.abs(eq.chargeResidual_cm3) / eq.p0).toBeLessThan(1e-12);
+    expect(eq.materialType).toBe('p');
+    expect(eq.regimePhase).toBe('extrinsic');
+
+    const desc = describeDopingRegime(eq);
+    expect(desc.fullBadgeText).toContain('P 型');
+    expect(desc.fullBadgeText).toContain('p₀ ≈ N_A - N_D');
+    expect(desc.fullBadgeText).not.toContain('室温');
+    expect(desc.fullBadgeText).not.toContain('芯片稳定工作区');
+    expect(desc.fullBadgeText).not.toContain('n₀≈N_D');
+
+    const sample = computeDopingParticleSample(eq);
+    expect(sample.minorityInflated).toBe(false);
+    expect(sample.electrons).toBe(0);
+    expect(sample.holes).toBeGreaterThan(40);
+    expect(sample.naMinus).toBeGreaterThan(40);
+  });
+
+  it('avoids catastrophic cancellation in complete ionization and drives regimes from physics ratios', () => {
+    const ci = solveCompleteIonization(0, 1e16, 200);
+    expect(ci.p0).toBeGreaterThan(9.99e15);
+    expect(ci.n0).toBeGreaterThan(0);
+    expect(Math.abs(ci.n0 * ci.p0 - ci.ni * ci.ni) / (ci.ni * ci.ni)).toBeLessThan(1e-12);
+
+    const lightTrans = solveEquilibriumCarriers(0, 1e14, 460);
+    const lightInt = solveEquilibriumCarriers(0, 1e14, 520);
+    const moderate = solveEquilibriumCarriers(0, 1e16, 460);
+    expect(lightTrans.intrinsicRatio).toBeGreaterThan(moderate.intrinsicRatio * 50);
+    expect(lightTrans.regimePhase).toBe('sat-to-intrinsic');
+    expect(lightInt.regimePhase).toBe('intrinsic');
+    expect(moderate.regimePhase).toBe('extrinsic');
+  });
+});
+
+describe('Modules ③ & ④ Cross-Layer Physics Consistency (Reviewer Regression Suite)', () => {
+  const makeStore = (stage: 'drift' | 'transport', overrides: Partial<ReturnType<AppStore['getState']>['params']> = {}) => {
+    const store = new AppStore(stage);
+    store.updateParam('T', 300);
+    store.updateParam('Nd', 1e16);
+    store.updateParam('Na', 0);
+    for (const [k, v] of Object.entries(overrides)) {
+      store.updateParam(k as keyof typeof overrides, v as never);
+    }
+    return store;
+  };
+
+  it('1. enforces solver vs probe drift current consistency across positive, negative, and zero fields', () => {
+    for (const E of [1200, 25000, -1200, -25000, 0]) {
+      const store = makeStore('drift', { Eext: E });
+      const snap = store.getSnapshot();
+      const d = snap.drift;
+      const p = snap.probe;
+
+      expect(p.JnDrift).toBeCloseTo(d.JnDrift_Acm2, 10);
+      expect(p.JpDrift).toBeCloseTo(d.JpDrift_Acm2, 10);
+      expect(p.Jtotal).toBeCloseTo(d.Jtotal_Acm2, 10);
+      expect(d.Jdrift_Acm2).toBeCloseTo(d.Jtotal_Acm2, 10);
+
+      const jnExpected = Q_E * p.n_cm3 * d.muEffN * E;
+      const jpExpected = Q_E * p.p_cm3 * d.muEffP * E;
+      expect(d.JnDrift_Acm2).toBeCloseTo(jnExpected, 10);
+      expect(d.JpDrift_Acm2).toBeCloseTo(jpExpected, 10);
+      expect(d.Jtotal_Acm2).toBeCloseTo(jnExpected + jpExpected, 10);
+    }
+
+    // Exact reviewer benchmarks at 300 K, Nd=1e16, Na=0
+    const s1200 = makeStore('drift', { Eext: 1200 }).getSnapshot();
+    expect(s1200.probe.Jtotal).toBeCloseTo(1864.40, 0);
+    expect(s1200.drift.Jdrift_Acm2).toBeCloseTo(s1200.probe.Jtotal, 10);
+
+    const s25k = makeStore('drift', { Eext: 25000 }).getSnapshot();
+    expect(s25k.probe.Jtotal).toBeCloseTo(11710, -1);
+    expect(s25k.drift.Jdrift_Acm2).toBeCloseTo(s25k.probe.Jtotal, 10);
+
+    // Consistency under diegetic lamp illumination too
+    const litStore = makeStore('drift', { Eext: 1200 });
+    litStore.toggleLamp();
+    const sLit = litStore.getSnapshot();
+    expect(sLit.probe.n_cm3).toBeCloseTo(sLit.drift.n_cm3, 6);
+    expect(sLit.probe.JnDrift).toBeCloseTo(sLit.drift.JnDrift_Acm2, 10);
+    expect(sLit.probe.Jtotal).toBeCloseTo(sLit.drift.Jtotal_Acm2, 10);
+  });
+
+  it('2. enforces low-field mobility mu0N vs momentum relaxation time tau_m consistency', () => {
+    const mEffKg = 0.26 * 9.1093837e-31;
+    const cases = [
+      { Nd: 1e16, T: 300, E: 1200 },
+      { Nd: 1e16, T: 300, E: 25000 },
+      { Nd: 1e16, T: 500, E: 1200 },
+      { Nd: 1e18, T: 300, E: 500 },
+    ];
+    for (const c of cases) {
+      const d = solveDriftScattering(c.Nd, 0, c.T, c.E);
+      expect(d.mu0N).toBeCloseTo(d.muMat, 12);
+      const tauFromMu0_ps = (d.mu0N * 1e-4 * mEffKg) / Q_E * 1e12;
+      expect(d.tauM_ps).toBeCloseTo(tauFromMu0_ps, 10);
+      expect(d.muEffN).toBeLessThan(d.mu0N);
+    }
+
+    const r300 = solveDriftScattering(1e16, 0, 300, 1200);
+    expect(r300.muMat).toBeCloseTo(1102.3, 1);
+    expect(r300.muEffN).toBeCloseTo(973.51, 2);
+    expect(r300.tauM_ps).toBeCloseTo(0.16295, 5);
+    expect(r300.phononShare).toBeCloseTo(0.8105, 4);
+
+    // Zero-field continuity: muEffN(0) === mu0N and tau_m invariant across E
+    const r0 = solveDriftScattering(1e16, 0, 300, 0);
+    expect(r0.muEffN).toBeCloseTo(r0.mu0N, 12);
+    expect(r0.tauM_ps).toBeCloseTo(r300.tauM_ps, 12);
+  });
+
+  it('3. enforces velocity saturation curve vs animation drift term proportionality (<1% error)', () => {
+    const s300 = makeStore('drift', { Eext: 1200, T: 300, Nd: 1e16 }).getSnapshot();
+    const s500 = makeStore('drift', { Eext: 1200, T: 500, Nd: 1e16 }).getSnapshot();
+
+    expect(Math.abs(s300.drift.vn_cms) / 1.1682e6 - 1).toBeLessThan(0.001);
+    expect(Math.abs(s500.drift.vn_cms) / 4.7126e5 - 1).toBeLessThan(0.001);
+
+    const physRatio = Math.abs(s300.drift.vn_cms) / Math.abs(s500.drift.vn_cms);
+    const animRatio =
+      Math.abs(mapPhysicalDriftToDisplayU(s300.probe.vn_cms)) /
+      Math.abs(mapPhysicalDriftToDisplayU(s500.probe.vn_cms));
+    expect(Math.abs(animRatio - physRatio) / physRatio).toBeLessThan(0.01);
+
+    // No premature clamp at 5120 V/cm; tracks vdSweep monotonically through 25000 V/cm
+    const s5k = makeStore('drift', { Eext: 5200 }).getSnapshot();
+    const s15k = makeStore('drift', { Eext: 15000 }).getSnapshot();
+    const s25k = makeStore('drift', { Eext: 25000 }).getSnapshot();
+    expect(Math.abs(mapPhysicalDriftToDisplayU(s15k.probe.vn_cms))).toBeGreaterThan(
+      Math.abs(mapPhysicalDriftToDisplayU(s5k.probe.vn_cms))
+    );
+    expect(Math.abs(mapPhysicalDriftToDisplayU(s25k.probe.vn_cms))).toBeGreaterThan(
+      Math.abs(mapPhysicalDriftToDisplayU(s15k.probe.vn_cms))
+    );
+    const sweepEnd = s25k.drift.vdSweep[s25k.drift.vdSweep.length - 1];
+    expect(s25k.drift.vd_cms / 1e6).toBeCloseTo(sweepEnd.vd_1e6cms, 6);
+  });
+
+  it('4. enforces electric field, electrostatic potential, and energy band gradient consistency', () => {
+    const s15k = makeStore('drift', { Eext: 15000 }).getSnapshot();
+    const s25k = makeStore('drift', { Eext: 25000 }).getSnapshot();
+    const spanOf = (arr: number[]) => arr[0] - arr[arr.length - 1];
+
+    // No clamping: 25 kV/cm must have exact 25/15 potential drop relative to 15 kV/cm
+    expect(spanOf(s25k.spatial.psi_V) / spanOf(s15k.spatial.psi_V)).toBeCloseTo(25 / 15, 10);
+    expect(spanOf(s25k.spatial.psi_V)).toBeCloseTo(25000 * DRIFT_BAR_LENGTH_CM, 10);
+
+    for (const E of [1200, 15000, 25000, -8000]) {
+      const snap = makeStore('drift', { Eext: E }).getSnapshot();
+      const x = snap.spatial.x_cm!;
+      const psi = snap.spatial.psi_V;
+      const ec = snap.spatial.ec_eV;
+      const ev = snap.spatial.ev_eV;
+      for (let i = 1; i < x.length - 1; i++) {
+        const dx = x[i + 1] - x[i - 1];
+        const negDPsiDx = -(psi[i + 1] - psi[i - 1]) / dx;
+        const dEcDx = (ec[i + 1] - ec[i - 1]) / dx;
+        const dEvDx = (ev[i + 1] - ev[i - 1]) / dx;
+        expect(negDPsiDx).toBeCloseTo(E, 5);
+        expect(dEcDx).toBeCloseTo(E, 5);
+        expect(dEvDx).toBeCloseTo(E, 5);
+        expect(ec[i] - ev[i]).toBeCloseTo(snap.eq.Eg, 10);
+      }
+    }
+  });
+
+  it('5. enforces uniform thermal equilibrium mass-action law without artificial 1e10 minority floor', () => {
+    for (const eqBal of [false, true]) {
+      const snap = makeStore('transport', {
+        T: 300,
+        Nd: 1e16,
+        Na: 0,
+        Eext: 0,
+        gradStrength: 0,
+        lightFlux: 0,
+        equilibriumBalance: eqBal,
+      }).getSnapshot();
+
+      const ni2 = snap.eq.ni * snap.eq.ni;
+      expect(snap.eq.p0).toBeCloseTo(3756.57, 1);
+      for (let i = 0; i < snap.spatial.u.length; i++) {
+        expect(snap.spatial.n_cm3[i]).toBeCloseTo(snap.eq.n0, 4);
+        expect(snap.spatial.p_cm3[i]).toBeCloseTo(snap.eq.p0, 4);
+        const relErr = Math.abs(snap.spatial.n_cm3[i] * snap.spatial.p_cm3[i] - ni2) / ni2;
+        expect(relErr).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it('6. enforces space-charge density consistency with Poisson law (no fabricated ±2% charge)', () => {
+    for (const eqBal of [true, false]) {
+      const snap = makeStore('transport', {
+        T: 300,
+        Nd: 1e16,
+        Na: 0,
+        Eext: eqBal ? 0 : 120,
+        gradStrength: 0.8,
+        equilibriumBalance: eqBal,
+      }).getSnapshot();
+      const x = snap.spatial.x_cm!;
+      const E = snap.spatial.Efield_Vcm;
+      for (let i = 1; i < x.length - 1; i++) {
+        const poissonRho = EPS_SI * ((E[i + 1] - E[i - 1]) / (x[i + 1] - x[i - 1]));
+        expect(snap.spatial.rho_Ccm3[i]).toBeCloseTo(poissonRho, 12);
+        expect(Math.abs(snap.spatial.rho_Ccm3[i])).toBe(0);
+      }
+    }
+  });
+
+  it('7. satisfies zero-field, zero-gradient, and reverse-field odd-symmetry limits', () => {
+    // Zero-field drift limit
+    const sZero = makeStore('drift', { Eext: 0 }).getSnapshot();
+    expect(sZero.probe.vn_cms).toBe(0);
+    expect(sZero.probe.vp_cms).toBe(0);
+    expect(sZero.probe.JnDrift).toBe(0);
+    expect(sZero.probe.JpDrift).toBe(0);
+    expect(sZero.probe.Jtotal).toBe(0);
+    for (const pv of sZero.spatial.psi_V) {
+      expect(Math.abs(pv)).toBe(0);
+    }
+
+    // Zero-gradient equilibrium balance limit (no hidden 0.15 floor!)
+    const sZeroGrad = makeStore('transport', {
+      Eext: 0,
+      gradStrength: 0,
+      equilibriumBalance: true,
+    }).getSnapshot();
+    for (let i = 0; i < sZeroGrad.spatial.u.length; i++) {
+      expect(sZeroGrad.spatial.Efield_Vcm[i]).toBe(0);
+      expect(sZeroGrad.spatial.dnDx![i]).toBe(0);
+      expect(sZeroGrad.spatial.Sn![i]).toBe(0);
+      expect(sZeroGrad.spatial.JnDiff![i]).toBe(0);
+      expect(sZeroGrad.spatial.JnDrift![i]).toBe(0);
+    }
+
+    // Reverse-field exact odd symmetry
+    const sPos = makeStore('drift', { Eext: 1200 }).getSnapshot();
+    const sNeg = makeStore('drift', { Eext: -1200 }).getSnapshot();
+    expect(sNeg.probe.vn_cms).toBeCloseTo(-sPos.probe.vn_cms, 10);
+    expect(sNeg.probe.vp_cms).toBeCloseTo(-sPos.probe.vp_cms, 10);
+    expect(sNeg.probe.JnDrift).toBeCloseTo(-sPos.probe.JnDrift, 10);
+    expect(sNeg.probe.JpDrift).toBeCloseTo(-sPos.probe.JpDrift, 10);
+    expect(sNeg.probe.Jtotal).toBeCloseTo(-sPos.probe.Jtotal, 10);
+    for (let i = 0; i < sPos.spatial.psi_V.length; i++) {
+      expect(sNeg.spatial.psi_V[i]).toBeCloseTo(-sPos.spatial.psi_V[i], 10);
+      expect(sNeg.spatial.ec_eV[i] - sNeg.eq.ec_eV).toBeCloseTo(-(sPos.spatial.ec_eV[i] - sPos.eq.ec_eV), 10);
+    }
   });
 });

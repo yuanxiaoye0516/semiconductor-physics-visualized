@@ -85,10 +85,10 @@ export const STAGES: StageConfig[] = [
       { targetStage: 'pn', actionLabel: '⇄ 拿来 P 块和 N 块贴合', physicsWhy: '当两种掺杂硅相遇，会发生什么？' },
     ],
     milestones: [
-      { t: 0.15, shortLabel: '0.045eV跳板', narrative: '硅高介电屏蔽削弱了库仑束缚：磷的第 5 个电子只需 $0.044\\text{ eV}$ 就能跃入导带，留下固定的正电离子 $\\mathrm{P}^+$' },
-      { t: 0.42, shortLabel: '电中性与补偿', narrative: '充分电离下 $n_0 - p_0 = N_D - N_A$：磷+硼补偿时净浓度平滑穿过 P 型、本征与 N 型' },
-      { t: 0.70, shortLabel: '质量作用定律', narrative: '给定温度下乘积恒有 $n_0 p_0 = n_i^2(T)$（与 $E_F$ 无关）；而 $E_F$ 分别决定 $n_0$ 与 $p_0$ 各自的大小' },
-      { t: 0.94, shortLabel: '三大温区', narrative: '拖温度看右下角曲线：低温部分电离冻析 ➔ 室温饱和区（$n_0 \\approx N_D - N_A$）➔ 高温本征区' },
+      { t: 0.15, shortLabel: '浅能级电离', narrative: '磷施主 $E_D = E_c - 0.044\\text{ eV}$、硼受主 $E_A = E_v + 0.045\\text{ eV}$：施主释放电子留固定 $\\mathrm{P}^+$，受主俘获价带电子留固定 $\\mathrm{B}^-$ 与空穴' },
+      { t: 0.42, shortLabel: '电中性与补偿', narrative: '热平衡电中性条件 $p_0 + N_D^+ = n_0 + N_A^-$：磷与硼共存时净浓度平滑穿过 P 型、完全补偿与 N 型' },
+      { t: 0.70, shortLabel: '质量作用定律', narrative: '非简并热平衡下恒有 $n_0 p_0 = n_i^2(T)$（与 $E_F$ 无关）；费米能级 $E_F$ 分别决定 $n_0$ 与 $p_0$ 的大小' },
+      { t: 0.94, shortLabel: '三大温区', narrative: '温区随电离率与 $n_i/|N_D-N_A|$ 连续演变：弱电离冻结区 ➔ 杂质电离饱和区（N型 $n_0\\approx N_D-N_A$，P型 $p_0\\approx N_A-N_D$）➔ 本征主导区' },
     ],
     defaults: { T: 300, Nd: 1e16, Na: 1e16, dopingType: 'n' },
     morph: {

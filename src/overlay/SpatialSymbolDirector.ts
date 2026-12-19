@@ -64,19 +64,21 @@ function buildTokensForStage(stage: StageId, equilibriumBalance: boolean): Float
         { id: 'p0', latex: 'p_0', role: 'hole', symbolId: 'p0', appearAt: 0.48, flyAt: 0.60, birthWorld: (_s, hx) => [0.4 * hx, -0.3, 0], skyXFrac: 0.39, skyYFrac: y },
         { id: 'eq', latex: '=', role: 'fermi', isOperator: true, appearAt: 0.70, flyAt: 0.70, birthWorld: () => [0, 0.2, 0], skyXFrac: 0.435, skyYFrac: y },
         { id: 'ni2', latex: 'n_i^2(T)', role: 'fermi', symbolId: 'ni', appearAt: 0.52, flyAt: 0.62, birthWorld: () => [0, 0.7, 0], skyXFrac: 0.495, skyYFrac: y },
-        { id: 'neut', latex: '(\\text{电中性 } n_0-p_0=N_D^+-N_A^-)', role: 'donor', symbolId: 'Nd_ion', appearAt: 0.58, flyAt: 0.66, birthWorld: () => [0, 1.1, 0], skyXFrac: 0.645, skyYFrac: y },
+        { id: 'sep', latex: '\\cdot', role: 'lattice', isOperator: true, appearAt: 0.72, flyAt: 0.72, birthWorld: () => [0, 0.9, 0], skyXFrac: 0.555, skyYFrac: y },
+        { id: 'ndion', latex: 'N_D^+', role: 'donor', symbolId: 'Nd_ion', appearAt: 0.56, flyAt: 0.65, birthWorld: () => [-0.3, 1.0, 0], skyXFrac: 0.605, skyYFrac: y },
+        { id: 'naion', latex: 'N_A^-', role: 'acceptor', symbolId: 'Na_ion', appearAt: 0.60, flyAt: 0.67, birthWorld: () => [0.3, 1.0, 0], skyXFrac: 0.665, skyYFrac: y },
       ];
     case 'drift':
-      // Fixed: textbook drift current density J_漂移 = q(n μ_n + p μ_p) ℰ = σ ℰ (no misleading v_sat product!)
+      // Textbook drift current density with explicit field-dependent effective mobility
       return [
-        { id: 'jdr', latex: 'J_{\\text{漂移}}', role: 'electron', symbolId: 'Jn_drift', appearAt: 0.46, flyAt: 0.62, birthWorld: () => [-0.9, 0.25, 0.2], skyXFrac: 0.33, skyYFrac: y },
-        { id: 'eq1', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.74, flyAt: 0.74, birthWorld: () => [-0.3, 0.25, 0.2], skyXFrac: 0.39, skyYFrac: y },
-        { id: 'qn', latex: 'q(n', role: 'electron', symbolId: 'n0', appearAt: 0.50, flyAt: 0.64, birthWorld: () => [0.1, 0.3, 0.2], skyXFrac: 0.435, skyYFrac: y },
-        { id: 'mun', latex: '\\mu_n', role: 'electron', symbolId: 'mun', appearAt: 0.53, flyAt: 0.66, birthWorld: () => [0.55, 0.35, 0.2], skyXFrac: 0.48, skyYFrac: y },
-        { id: 'pterm', latex: '+ p\\mu_p)', role: 'hole', symbolId: 'p0', appearAt: 0.56, flyAt: 0.68, birthWorld: () => [0.95, 0.2, 0.2], skyXFrac: 0.54, skyYFrac: y },
-        { id: 'efld', latex: '\\mathcal{E}', role: 'field', symbolId: 'Efield', appearAt: 0.60, flyAt: 0.70, birthWorld: () => [1.35, 0.2, 0.2], skyXFrac: 0.595, skyYFrac: y },
-        { id: 'eq2', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.78, flyAt: 0.78, birthWorld: () => [0.2, 0.2, 0.2], skyXFrac: 0.63, skyYFrac: y },
-        { id: 'sigE', latex: '\\sigma\\mathcal{E}', role: 'field', symbolId: 'sigma_cond', appearAt: 0.64, flyAt: 0.72, birthWorld: () => [1.55, -0.05, 0.2], skyXFrac: 0.675, skyYFrac: y },
+        { id: 'jdr', latex: 'J_{\\text{漂移}}', role: 'electron', symbolId: 'J_drift_total', appearAt: 0.46, flyAt: 0.62, birthWorld: () => [-0.9, 0.25, 0.2], skyXFrac: 0.31, skyYFrac: y },
+        { id: 'eq1', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.74, flyAt: 0.74, birthWorld: () => [-0.3, 0.25, 0.2], skyXFrac: 0.37, skyYFrac: y },
+        { id: 'qn', latex: 'q(n', role: 'electron', symbolId: 'n0', appearAt: 0.50, flyAt: 0.64, birthWorld: () => [0.1, 0.3, 0.2], skyXFrac: 0.415, skyYFrac: y },
+        { id: 'mun', latex: '\\mu_{\\mathrm{eff},n}', role: 'electron', symbolId: 'mu_eff', appearAt: 0.53, flyAt: 0.66, birthWorld: () => [0.55, 0.35, 0.2], skyXFrac: 0.47, skyYFrac: y },
+        { id: 'pterm', latex: '+ p\\mu_{\\mathrm{eff},p})', role: 'hole', symbolId: 'p0', appearAt: 0.56, flyAt: 0.68, birthWorld: () => [0.95, 0.2, 0.2], skyXFrac: 0.545, skyYFrac: y },
+        { id: 'efld', latex: '\\mathcal{E}', role: 'field', symbolId: 'Efield', appearAt: 0.60, flyAt: 0.70, birthWorld: () => [1.35, 0.2, 0.2], skyXFrac: 0.605, skyYFrac: y },
+        { id: 'eq2', latex: '=', role: 'lattice', isOperator: true, appearAt: 0.78, flyAt: 0.78, birthWorld: () => [0.2, 0.2, 0.2], skyXFrac: 0.64, skyYFrac: y },
+        { id: 'sigE', latex: '\\sigma\\mathcal{E}', role: 'field', symbolId: 'sigma_cond', appearAt: 0.64, flyAt: 0.72, birthWorld: () => [1.55, -0.05, 0.2], skyXFrac: 0.685, skyYFrac: y },
       ];
     case 'transport':
       if (equilibriumBalance) {

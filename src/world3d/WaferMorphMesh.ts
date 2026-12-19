@@ -262,12 +262,18 @@ export class WaferMorphMesh {
     this.curGateOp += ((target.topGateKind !== 'none' ? 1 : 0) - this.curGateOp) * lerpRate;
     this.curSdScale += ((target.hasSourceDrain ? sdImplantP : 0) - this.curSdScale) * lerpRate;
 
-    this.curLeftColor.lerp(ZONE_COLORS[target.leftKind], lerpRate);
+    const dopingZoneColor =
+      snap.stage === 'doping'
+        ? ZONE_COLORS[
+            snap.eq.materialType === 'p' ? 'p' : snap.eq.materialType === 'n' ? 'n' : 'intrinsic'
+          ]
+        : null;
+    this.curLeftColor.lerp(dopingZoneColor ?? ZONE_COLORS[target.leftKind], lerpRate);
     this.curMidColor.lerp(
-      ZONE_COLORS[target.midKind === 'none' ? target.leftKind : target.midKind],
+      dopingZoneColor ?? ZONE_COLORS[target.midKind === 'none' ? target.leftKind : target.midKind],
       lerpRate
     );
-    this.curRightColor.lerp(ZONE_COLORS[target.rightKind], lerpRate);
+    this.curRightColor.lerp(dopingZoneColor ?? ZONE_COLORS[target.rightKind], lerpRate);
 
     const gateHex =
       target.topGateKind === 'p+-gate'

@@ -1,3 +1,4 @@
+import { computeDopingParticleSample, describeDopingRegime } from '../physics/silicon';
 import type { PhysicsSnapshot } from '../physics/snapshot';
 import { getSymbolNode } from '../math/symbolDictionary';
 import type { AppState } from '../state/types';
@@ -345,55 +346,198 @@ export class WorldOverlayCanvas {
       }
     }
 
-    // 0b. Stage II Doping: Shallow stepping stones E_D (0.044 eV), E_A (0.045 eV), compensation & 3-regime badge
-    // Bug C: Project exact 3D band anchors from EmergingMath3D instead of hardcoded Y pixel offsets.
-    if (!isLattice && state.stage === 'doping' && t >= 0.28) {
+    // 0b. Stage II Doping: Complete 6-level band diagram (Ec, ED, Ei, EF, EA, Ev), unified regime badge & 5-species sampling legend
+    if (!isLattice && state.stage === 'doping') {
       const dop = world.getDopingBandAnchors();
-      if (dop) {
+      if (t >= 0.14 && dop) {
+        const levelFade = smoothstep(0.14, 0.28, t);
         const sEcL = world.projectToScreen(dop.ecLeft);
         const sEcR = world.projectToScreen(dop.ecRight);
+        const sEvL = world.projectToScreen(dop.evLeft);
+        const sEvR = world.projectToScreen(dop.evRight);
+        const sEiL = world.projectToScreen([dop.ecLeft[0], dop.eiY, 0.22]);
+        const sEiR = world.projectToScreen([dop.ecRight[0], dop.eiY, 0.22]);
+        const sEfR = world.projectToScreen([dop.ecRight[0], dop.efY, 0.22]);
         const sEdL = world.projectToScreen([dop.ecLeft[0], dop.edY, 0.22]);
         const sEdR = world.projectToScreen([dop.ecRight[0], dop.edY, 0.22]);
         const sEaL = world.projectToScreen([dop.evLeft[0], dop.eaY, 0.22]);
         const sEaR = world.projectToScreen([dop.evRight[0], dop.eaY, 0.22]);
-        if (sEcL.visible && sEcR.visible && sEdL.visible && sEdR.visible && sEaL.visible && sEaR.visible) {
+
+        if (sEcL.visible && sEcR.visible && sEvL.visible && sEvR.visible && sEdL.visible && sEaL.visible) {
           const hasD = snap.eq.Nd > 0;
           const hasA = snap.eq.Na > 0;
-          if (hasD) {
+
+          // Reference lines for E_D, E_i, E_A (always visible; dashed muted if dopant absent)
+          this.svg.appendChild(
+            el('line', {
+              x1: sEdL.x,
+              y1: sEdL.y,
+              x2: sEdR.x,
+              y2: sEdR.y,
+              stroke: roles.donor,
+              'stroke-width': hasD ? 1.45 : 1.0,
+              'stroke-dasharray': hasD ? '6 4' : '2 4',
+              opacity: (hasD ? 0.95 : 0.34) * levelFade,
+            })
+          );
+          this.svg.appendChild(
+            el('line', {
+              x1: sEiL.x,
+              y1: sEiL.y,
+              x2: sEiR.x,
+              y2: sEiR.y,
+              stroke: roles.lattice,
+              'stroke-width': 1.15,
+              'stroke-dasharray': '4 3',
+              opacity: 0.72 * levelFade,
+            })
+          );
+          this.svg.appendChild(
+            el('line', {
+              x1: sEaL.x,
+              y1: sEaL.y,
+              x2: sEaR.x,
+              y2: sEaR.y,
+              stroke: roles.acceptor,
+              'stroke-width': hasA ? 1.45 : 1.0,
+              'stroke-dasharray': hasA ? '6 4' : '2 4',
+              opacity: (hasA ? 0.95 : 0.34) * levelFade,
+            })
+          );
+
+          // Helper to resolve vertical collisions cleanly with leader tick marks
+          const resolveVertical = (items: { rawY: number; text: string; color: string; opacity: number }[], minGap = 15) => {
+            const sorted = [...items].sort((a, b) => a.rawY - b.rawY).map((it) => ({ ...it, y: it.rawY }));
+            for (let i = 1; i < sorted.length; i++) {
+              if (sorted[i].y - sorted[i - 1].y < minGap) {
+                sorted[i].y = sorted[i - 1].y + minGap;
+              }
+            }
+            // Pull back upward slightly if pushed too close to wafer top
+            const limitBot = Math.max(sEvR.y + 18, sorted[sorted.length - 1].rawY + 18);
+            if (sorted[sorted.length - 1].y > limitBot) {
+              sorted[sorted.length - 1].y = limitBot;
+              for (let i = sorted.length - 2; i >= 0; i--) {
+                if (sorted[i + 1].y - sorted[i].y < minGap) {
+                  sorted[i].y = sorted[i + 1].y - minGap;
+                }
+              }
+            }
+            return sorted;
+          };
+
+          // Left-side labels: Ec, Ei, Ev
+          const leftLabels = resolveVertical([
+            { rawY: sEcL.y, text: `导带底 E_c`, color: roles.electron, opacity: 0.96 * levelFade },
+            { rawY: sEiL.y, text: `本征 E_i`, color: mutedColor, opacity: 0.9 * levelFade },
+            { rawY: sEvL.y, text: `价带顶 E_v`, color: roles.hole, opacity: 0.96 * levelFade },
+          ], 16);
+          for (const it of leftLabels) {
             this.svg.appendChild(
               el('line', {
-                x1: sEdL.x,
-                y1: sEdL.y,
-                x2: sEdR.x,
-                y2: sEdR.y,
-                stroke: roles.donor,
-                'stroke-width': 1.4,
-                'stroke-dasharray': '6 4',
+                x1: sEcL.x - 10,
+                y1: it.y - 3,
+                x2: sEcL.x - 2,
+                y2: it.rawY,
+                stroke: it.color,
+                'stroke-width': 0.85,
+                opacity: it.opacity * 0.65,
               })
             );
-            const edLbl = el('text', { x: sEdL.x + 8, y: sEdL.y + 12, fill: roles.donor, 'font-size': 10.5, 'font-weight': 500 });
-            const ionD = ((snap.eq.NdIonized / Math.max(1, snap.eq.Nd)) * 100).toFixed(0);
-            setSvgMathText(edLbl, `施主跳板 E_D（距 E_c 仅 0.044 eV · 电离率 ${ionD}%）`);
-            this.svg.appendChild(edLbl);
+            const tEl = el('text', {
+              x: Math.max(12, sEcL.x - 13),
+              y: it.y,
+              fill: it.color,
+              'font-size': 10.5,
+              'font-weight': 500,
+              'text-anchor': 'end',
+              opacity: it.opacity,
+            });
+            setSvgMathText(tEl, it.text);
+            this.svg.appendChild(tEl);
           }
-          if (hasA) {
+
+          // Right-side labels: ED, EF, EA (exact ionization rates + EF - Ei readout)
+          const ionD = (snap.eq.ionRatioD * 100).toFixed(1);
+          const ionA = (snap.eq.ionRatioA * 100).toFixed(1);
+          const efSign = snap.eq.efRelEi >= 0 ? '+' : '';
+          const rightLabels = resolveVertical([
+            {
+              rawY: sEdR.y,
+              text: hasD
+                ? `施主 E_D (电离 ${ionD}%)`
+                : `参考 E_D (E_c-0.044eV)`,
+              color: roles.donor,
+              opacity: (hasD ? 0.98 : 0.62) * levelFade,
+            },
+            {
+              rawY: sEfR.y,
+              text: `费米能级 E_F (E_i${efSign}${snap.eq.efRelEi.toFixed(3)} eV)`,
+              color: roles.fermi,
+              opacity: 1.0 * levelFade,
+            },
+            {
+              rawY: sEaR.y,
+              text: hasA
+                ? `受主 E_A (电离 ${ionA}%)`
+                : `参考 E_A (E_v+0.045eV)`,
+              color: roles.acceptor,
+              opacity: (hasA ? 0.98 : 0.62) * levelFade,
+            },
+          ], 16);
+          for (const it of rightLabels) {
             this.svg.appendChild(
               el('line', {
-                x1: sEaL.x,
-                y1: sEaL.y,
-                x2: sEaR.x,
-                y2: sEaR.y,
+                x1: sEcR.x + 2,
+                y1: it.rawY,
+                x2: sEcR.x + 10,
+                y2: it.y - 3,
+                stroke: it.color,
+                'stroke-width': 0.85,
+                opacity: it.opacity * 0.65,
+              })
+            );
+            const tEl = el('text', {
+              x: Math.min(dims.width - 12, sEcR.x + 13),
+              y: it.y,
+              fill: it.color,
+              'font-size': 10.2,
+              'font-weight': 500,
+              'text-anchor': 'start',
+              opacity: it.opacity,
+            });
+            setSvgMathText(tEl, it.text);
+            this.svg.appendChild(tEl);
+          }
+
+          // Micro transition cue: acceptor capture (P-type) or donor->acceptor compensation
+          if (hasA && !hasD) {
+            const ax = sEvL.x + (sEvR.x - sEvL.x) * 0.34;
+            this.svg.appendChild(
+              el('line', {
+                x1: ax,
+                y1: sEvL.y + 12,
+                x2: ax,
+                y2: sEaL.y - 1,
                 stroke: roles.acceptor,
                 'stroke-width': 1.4,
-                'stroke-dasharray': '6 4',
+                opacity: 0.92 * levelFade,
+                'marker-end': 'url(#arrow-ivory)',
               })
             );
-            const eaLbl = el('text', { x: sEaL.x + 8, y: sEaL.y - 5, fill: roles.acceptor, 'font-size': 10.5, 'font-weight': 500 });
-            const ionA = ((snap.eq.NaIonized / Math.max(1, snap.eq.Na)) * 100).toFixed(0);
-            setSvgMathText(eaLbl, `受主台阶 E_A（距 E_v 仅 0.045 eV · 电离率 ${ionA}%）`);
-            this.svg.appendChild(eaLbl);
-          }
-          if (hasD && hasA) {
+            const capLbl = el('text', {
+              x: ax + 10,
+              y: sEvL.y + 13,
+              fill: roles.acceptor,
+              'font-size': 9.8,
+              'paint-order': 'stroke',
+              stroke: state.lampOn ? 'rgba(237, 232, 223, 0.92)' : 'rgba(18, 19, 22, 0.9)',
+              'stroke-width': 3.5,
+              opacity: 0.94 * levelFade,
+            });
+            setSvgMathText(capLbl, '价带电子被受主俘获 → 留下空穴');
+            this.svg.appendChild(capLbl);
+          } else if (hasD && hasA) {
             const midX = 0.5 * (sEdL.x + sEdR.x);
             const midYEd = 0.5 * (sEdL.y + sEdR.y);
             const midYEa = 0.5 * (sEaL.y + sEaR.y);
@@ -404,33 +548,70 @@ export class WorldOverlayCanvas {
                 x2: midX,
                 y2: midYEa - 4,
                 stroke: roles.fermi,
-                'stroke-width': 1.4,
+                'stroke-width': 1.3,
                 'stroke-dasharray': '3 3',
+                opacity: 0.88 * levelFade,
                 'marker-end': 'url(#arrow-ivory)',
               })
             );
-            const compLbl = el('text', { x: midX + 8, y: 0.5 * (midYEd + midYEa) - 7, fill: roles.fermi, 'font-size': 10.5, 'font-weight': 500 });
-            setSvgMathText(compLbl, '杂质补偿：E_D 电子落入 E_A 空位，净浓度 |N_D - N_A|');
+            const compLbl = el('text', {
+              x: midX + 8,
+              y: 0.5 * (midYEd + midYEa) + 2,
+              fill: roles.fermi,
+              'font-size': 10,
+              opacity: 0.9 * levelFade,
+            });
+            setSvgMathText(compLbl, '杂质补偿：E_D 电子落入 E_A 空位，净浓度 |N_D-N_A|');
             this.svg.appendChild(compLbl);
           }
-          const regText =
-            snap.eq.regime === 'freeze-out'
-              ? '当前温区：低温弱电离冻结区（浅能级电子未全跳起）'
-              : snap.eq.regime === 'intrinsic'
-                ? '当前温区：本征主导区（高温热断键 n_i 淹没掺杂）'
-                : '当前温区：室温强电离饱和区（芯片稳定工作区 n₀≈N_D）';
+
+          // Regime badge derived strictly from unified equilibrium result
+          const regInfo = describeDopingRegime(snap.eq);
+          const regColor =
+            snap.eq.regimePhase === 'extrinsic'
+              ? snap.eq.materialType === 'p'
+                ? roles.acceptor
+                : roles.donor
+              : snap.eq.regimePhase === 'intrinsic'
+                ? roles.hole
+                : roles.fermi;
           const regEl = el('text', {
             x: 0.5 * (sEcL.x + sEcR.x),
-            y: Math.min(sEcL.y, sEcR.y) - 16,
-            fill: snap.eq.regime === 'extrinsic' ? roles.donor : roles.hole,
+            y: Math.min(sEcL.y, sEcR.y) - 18,
+            fill: regColor,
             'font-size': 11,
-            'font-weight': 500,
+            'font-weight': 600,
             'text-anchor': 'middle',
+            opacity: levelFade,
           });
-          setSvgMathText(regEl, regText);
+          setSvgMathText(regEl, regInfo.fullBadgeText);
           this.svg.appendChild(regEl);
         }
       }
+
+      // Bottom-left 5-species legend & exact statistical sampling ratio (crystal macro view)
+      const sample = computeDopingParticleSample(snap.eq, snap.probe.n_cm3, snap.probe.p_cm3);
+      const legY = dims.height - 32;
+      const legItems = [
+        { glyph: '●', text: `电子 ${sample.electrons}`, color: roles.electron, step: 62 },
+        { glyph: '◯', text: `空穴 ${sample.holes}`, color: roles.hole, step: 64 },
+        { glyph: '◇', text: `N_D⁺ ${sample.ndPlus}`, color: roles.donor, step: 68 },
+        { glyph: '□', text: `N_A⁻ ${sample.naMinus}`, color: roles.acceptor, step: 68 },
+        { glyph: '◌', text: `未电离 ${sample.ndNeutral + sample.naNeutral}`, color: mutedColor, step: 74 },
+      ];
+      let curX = 18;
+      for (const it of legItems) {
+        const gEl = el('text', { x: curX, y: legY, fill: it.color, 'font-size': 10.5, 'font-weight': 600 });
+        gEl.textContent = it.glyph;
+        this.svg.appendChild(gEl);
+        const lEl = el('text', { x: curX + 12, y: legY, fill: mutedColor, 'font-size': 9.8 });
+        setSvgMathText(lEl, it.text);
+        this.svg.appendChild(lEl);
+        curX += it.step;
+      }
+      const smpEl = el('text', { x: 18, y: legY + 15, fill: mutedColor, 'font-size': 9.5, opacity: 0.92 });
+      smpEl.textContent = sample.summaryText;
+      this.svg.appendChild(smpEl);
     }
 
     // 0c. Stage III Drift: Opposing E & v_d vectors (fade in 0.08..0.22) + Live Phonon vs Impurity Scattering Bar (fade in 0.34..0.48)
@@ -443,37 +624,81 @@ export class WorldOverlayCanvas {
       if (sL.visible && sR.visible && vecFade > 0.02) {
         const yE = sL.y - 24;
         const yV = sL.y + 18;
-        this.svg.appendChild(
-          el('line', {
-            x1: sL.x,
-            y1: yE,
-            x2: sR.x,
-            y2: yE,
-            stroke: roles.field,
-            'stroke-width': 2.2,
+        const eVal = snap.drift.Efield_Vcm;
+        if (Math.abs(eVal) < 1e-6) {
+          const zeroLbl = el('text', {
+            x: 0.5 * (sL.x + sR.x),
+            y: yE + 18,
+            fill: mutedColor,
+            'font-size': 11,
+            'font-weight': 600,
+            'text-anchor': 'middle',
             opacity: vecFade,
-            'marker-end': 'url(#arrow-field)',
-          })
-        );
-        const eLbl = el('text', { x: sL.x + 12, y: yE - 6, fill: roles.field, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'start', opacity: vecFade });
-        setSvgMathText(eLbl, `外加电场 ℰ = ${(snap.drift.Efield_Vcm / 1000).toFixed(2)} kV/cm →`);
-        this.svg.appendChild(eLbl);
+          });
+          setSvgMathText(zeroLbl, '外加电场 ℰ = 0.00 kV/cm · 无定向漂移 (v_n = 0，仅无规则热运动)');
+          this.svg.appendChild(zeroLbl);
+        } else {
+          const ePos = eVal > 0;
+          const eSign = ePos ? '+' : '';
+          const vSign = snap.drift.vn_cms > 0 ? '+' : '';
+          this.svg.appendChild(
+            el('line', {
+              x1: ePos ? sL.x : sR.x,
+              y1: yE,
+              x2: ePos ? sR.x : sL.x,
+              y2: yE,
+              stroke: roles.field,
+              'stroke-width': 2.2,
+              opacity: vecFade,
+              'marker-end': 'url(#arrow-field)',
+            })
+          );
+          const eLbl = el('text', {
+            x: ePos ? sL.x + 12 : sR.x - 12,
+            y: yE - 6,
+            fill: roles.field,
+            'font-size': 11,
+            'font-weight': 600,
+            'text-anchor': ePos ? 'start' : 'end',
+            opacity: vecFade,
+          });
+          setSvgMathText(
+            eLbl,
+            ePos
+              ? `外加电场 ℰ = ${eSign}${(eVal / 1000).toFixed(2)} kV/cm →`
+              : `← 外加电场 ℰ = ${eSign}${(eVal / 1000).toFixed(2)} kV/cm`
+          );
+          this.svg.appendChild(eLbl);
 
-        this.svg.appendChild(
-          el('line', {
-            x1: sR.x,
-            y1: yV,
-            x2: sL.x,
-            y2: yV,
-            stroke: roles.electron,
-            'stroke-width': 2.2,
+          this.svg.appendChild(
+            el('line', {
+              x1: ePos ? sR.x : sL.x,
+              y1: yV,
+              x2: ePos ? sL.x : sR.x,
+              y2: yV,
+              stroke: roles.electron,
+              'stroke-width': 2.2,
+              opacity: vecFade,
+              'marker-end': 'url(#arrow-electron)',
+            })
+          );
+          const vLbl = el('text', {
+            x: ePos ? sL.x + 12 : sR.x - 12,
+            y: yV + 15,
+            fill: roles.electron,
+            'font-size': 11,
+            'font-weight': 600,
+            'text-anchor': ePos ? 'start' : 'end',
             opacity: vecFade,
-            'marker-end': 'url(#arrow-electron)',
-          })
-        );
-        const vLbl = el('text', { x: sL.x + 12, y: yV + 15, fill: roles.electron, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'start', opacity: vecFade });
-        setSvgMathText(vLbl, `← 电子平均漂移速度 v_d = ${(snap.drift.vd_cms / 1e6).toFixed(2)}×10^6 cm/s${snap.drift.satRatio > 0.65 ? ' · 趋向速度饱和 v_{sat}' : ''}`);
-        this.svg.appendChild(vLbl);
+          });
+          setSvgMathText(
+            vLbl,
+            ePos
+              ? `← 电子平均漂移速度 v_n = ${vSign}${(snap.drift.vn_cms / 1e6).toFixed(2)}×10^6 cm/s${snap.drift.satRatio > 0.65 ? ' · 趋向速度饱和 v_{sat}' : ''}`
+              : `电子平均漂移速度 v_n = ${vSign}${(snap.drift.vn_cms / 1e6).toFixed(2)}×10^6 cm/s${snap.drift.satRatio > 0.65 ? ' · 趋向速度饱和 v_{sat}' : ''} →`
+          );
+          this.svg.appendChild(vLbl);
+        }
       }
 
       if (sTop.visible && barFade > 0.02) {
@@ -484,7 +709,7 @@ export class WorldOverlayCanvas {
         this.svg.appendChild(el('rect', { x: bx, y: by, width: bw * pShare, height: 10, rx: 4, fill: roles.hole, opacity: 0.85 * barFade }));
         this.svg.appendChild(el('rect', { x: bx + bw * pShare, y: by, width: bw * (1 - pShare), height: 10, rx: 4, fill: roles.donor, opacity: 0.85 * barFade }));
         const barLbl = el('text', { x: sTop.x, y: by - 6, fill: inkColor, 'font-size': 10.5, 'font-weight': 600, 'text-anchor': 'middle', opacity: barFade });
-        setSvgMathText(barLbl, `声子散射 ${(pShare * 100).toFixed(0)}%  |  电离杂质散射 ${((1 - pShare) * 100).toFixed(0)}%  ➔  τ_m=${snap.drift.tauM_ps.toFixed(2)} ps · μ_n=${snap.drift.muEffN.toFixed(0)}`);
+        setSvgMathText(barLbl, `声子散射 ${(pShare * 100).toFixed(0)}%  |  电离杂质散射 ${((1 - pShare) * 100).toFixed(0)}%  ➔  τ_m=${snap.drift.tauM_ps.toFixed(3)} ps · μ_{n0}=${snap.drift.mu0N.toFixed(0)} · μ_{eff,n}=${snap.drift.muEffN.toFixed(0)}`);
         this.svg.appendChild(barLbl);
       }
     }
@@ -645,56 +870,69 @@ export class WorldOverlayCanvas {
         }
 
         if (state.stage === 'transport' && state.params.equilibriumBalance && planeTop.visible && planeBot.visible) {
-          const len = 54;
-          // Opposing drift vs diffusion currents cancelling to zero
-          this.svg.appendChild(
-            el('line', {
-              x1: planeTop.x,
-              y1: planeTop.y,
-              x2: planeTop.x - len,
-              y2: planeTop.y,
-              stroke: roles.field,
-              'stroke-width': 2.4,
-              'marker-end': 'url(#arrow-field)',
-            })
-          );
-          const drTxt = el('text', {
-            x: planeTop.x - len - 8,
-            y: planeTop.y + 4,
-            fill: roles.field,
-            'font-size': 11,
-            'text-anchor': 'end',
-          });
-          drTxt.textContent = '漂移电流 qn₀μₙE';
-          this.svg.appendChild(
-            el('line', {
-              x1: planeTop.x,
-              y1: planeTop.y + 24,
-              x2: planeTop.x + len,
-              y2: planeTop.y + 24,
-              stroke: roles.electron,
-              'stroke-width': 2.4,
-              'marker-end': 'url(#arrow-electron)',
-            })
-          );
-          const dfTxt = el('text', {
-            x: planeTop.x + len + 8,
-            y: planeTop.y + 28,
-            fill: roles.electron,
-            'font-size': 11,
-            'text-anchor': 'start',
-          });
-          dfTxt.textContent = '扩散电流 qDₙ dn₀/dx';
-          const netTxt = el('text', {
-            x: planeTop.x,
-            y: planeBot.y + 18,
-            fill: inkColor,
-            'font-size': 11.5,
-            'font-weight': 600,
-            'text-anchor': 'middle',
-          });
-          netTxt.textContent = '平衡对消 = 0 ⇒ Dₙ=(k_BT/q)μₙ';
-          this.svg.append(drTxt, dfTxt, netTxt);
+          if (Math.abs(snap.probe.JnDiff) < 1e-12) {
+            const netTxt = el('text', {
+              x: planeTop.x,
+              y: planeBot.y + 18,
+              fill: mutedColor,
+              'font-size': 11.5,
+              'font-weight': 600,
+              'text-anchor': 'middle',
+            });
+            setSvgMathText(netTxt, '均匀热平衡 (∇n = 0, ℰ = 0, J_n = 0)');
+            this.svg.appendChild(netTxt);
+          } else {
+            const len = 54;
+            // Opposing drift vs diffusion currents cancelling to zero
+            this.svg.appendChild(
+              el('line', {
+                x1: planeTop.x,
+                y1: planeTop.y,
+                x2: planeTop.x - len,
+                y2: planeTop.y,
+                stroke: roles.field,
+                'stroke-width': 2.4,
+                'marker-end': 'url(#arrow-field)',
+              })
+            );
+            const drTxt = el('text', {
+              x: planeTop.x - len - 8,
+              y: planeTop.y + 4,
+              fill: roles.field,
+              'font-size': 11,
+              'text-anchor': 'end',
+            });
+            setSvgMathText(drTxt, '漂移电流 qn₀μ_nℰ');
+            this.svg.appendChild(
+              el('line', {
+                x1: planeTop.x,
+                y1: planeTop.y + 24,
+                x2: planeTop.x + len,
+                y2: planeTop.y + 24,
+                stroke: roles.electron,
+                'stroke-width': 2.4,
+                'marker-end': 'url(#arrow-electron)',
+              })
+            );
+            const dfTxt = el('text', {
+              x: planeTop.x + len + 8,
+              y: planeTop.y + 28,
+              fill: roles.electron,
+              'font-size': 11,
+              'text-anchor': 'start',
+            });
+            setSvgMathText(dfTxt, '扩散电流 qD_n dn₀/dx');
+            const netTxt = el('text', {
+              x: planeTop.x,
+              y: planeBot.y + 18,
+              fill: inkColor,
+              'font-size': 11.5,
+              'font-weight': 600,
+              'text-anchor': 'middle',
+            });
+            setSvgMathText(netTxt, '平衡对消 = 0 ⇒ D_n=(k_BT/q)μ_n');
+            this.svg.append(drTxt, dfTxt, netTxt);
+          }
         } else if (Math.abs(snap.probe.dnDx) > 1e10 && planeTop.visible && planeBot.visible) {
           const snDir = snap.probe.Sn >= 0 ? 1 : -1;
           const jnDir = snap.probe.JnDiff >= 0 ? 1 : -1;

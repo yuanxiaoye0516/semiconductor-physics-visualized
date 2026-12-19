@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { computeDopingParticleSample, mapPhysicalDriftToDisplayU } from '../physics/silicon';
 import type { PhysicsSnapshot } from '../physics/snapshot';
 import { getRoleHex, getThemeTokens } from '../theme/palette';
 
@@ -46,6 +47,7 @@ export class CarrierFieldSystem {
   private holesMesh: THREE.InstancedMesh;
   private donorsMesh: THREE.InstancedMesh;
   private acceptorsMesh: THREE.InstancedMesh;
+  private neutralImpuritiesMesh: THREE.InstancedMesh;
   private scatterFlashMesh: THREE.InstancedMesh;
   private tracerTrails: THREE.LineSegments;
   private tracerHistories: THREE.Vector3[][] = [];
@@ -53,6 +55,8 @@ export class CarrierFieldSystem {
 
   private electrons: MobileParticle[] = [];
   private holes: MobileParticle[] = [];
+  private donorSites: { u: number; y: number; z: number }[] = [];
+  private acceptorSites: { u: number; y: number; z: number }[] = [];
   private dummy = new THREE.Object3D();
   private crossingRightCount = 12;
   private crossingLeftCount = 3;
@@ -87,29 +91,69 @@ export class CarrierFieldSystem {
       MAX_HOLES
     );
 
-    // Fixed ionized donors P+ (Celadon green octahedra)
+    // Fixed ionized donors P+ (Celadon green solid faceted octahedra)
     this.donorsMesh = new THREE.InstancedMesh(
-      new THREE.OctahedronGeometry(0.062, 0),
+      new THREE.OctahedronGeometry(0.068, 0),
       new THREE.MeshStandardMaterial({
-        color: 0x5ab89d,
-        emissive: 0x1d4d3e,
-        emissiveIntensity: 0.55,
-        wireframe: true,
+        color: 0x689886,
+        emissive: 0x689886,
+        emissiveIntensity: 0.68,
+        roughness: 0.3,
+        metalness: 0.12,
       }),
       MAX_IONS
     );
 
-    // Fixed ionized acceptors B- (Muted violet octahedra)
+    // Fixed ionized acceptors B- (Muted dusty plum solid cubes — clearly distinct from P+ octahedra)
     this.acceptorsMesh = new THREE.InstancedMesh(
-      new THREE.OctahedronGeometry(0.062, 0),
+      new THREE.BoxGeometry(0.088, 0.088, 0.088),
       new THREE.MeshStandardMaterial({
-        color: 0x9d7cd8,
-        emissive: 0x412c69,
-        emissiveIntensity: 0.55,
-        wireframe: true,
+        color: 0x88769e,
+        emissive: 0x88769e,
+        emissiveIntensity: 0.68,
+        roughness: 0.3,
+        metalness: 0.12,
       }),
       MAX_IONS
     );
+
+    // Fixed un-ionized neutral impurities P^0 / B^0 (Muted mineral slate dodecahedra)
+    this.neutralImpuritiesMesh = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(0.066, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0x8a857b,
+        emissive: 0x706b63,
+        emissiveIntensity: 0.28,
+        roughness: 0.52,
+        metalness: 0.08,
+      }),
+      MAX_IONS * 2
+    );
+
+    // Deterministic non-overlapping stationary sites for donors and acceptors inside wafer
+    const halton = (idx: number, base: number): number => {
+      let f = 1;
+      let r = 0;
+      let i = idx;
+      while (i > 0) {
+        f /= base;
+        r += f * (i % base);
+        i = Math.floor(i / base);
+      }
+      return r;
+    };
+    for (let i = 0; i < MAX_IONS; i++) {
+      this.donorSites.push({
+        u: -0.88 + halton(i + 1, 2) * 1.76,
+        y: -0.72 + halton(i + 1, 3) * 1.44,
+        z: -0.72 + halton(i + 1, 5) * 1.44,
+      });
+      this.acceptorSites.push({
+        u: -0.88 + halton(i + 113, 2) * 1.76,
+        y: -0.72 + halton(i + 113, 3) * 1.44,
+        z: -0.72 + halton(i + 113, 5) * 1.44,
+      });
+    }
 
     // Scattering / Crossing / Recombination pulse rings (colored per instance)
     this.scatterFlashMesh = new THREE.InstancedMesh(
@@ -163,11 +207,23 @@ export class CarrierFieldSystem {
       this.holes.push(this.randomParticle());
     }
 
+    for (const mesh of [
+      this.electronsMesh,
+      this.holesMesh,
+      this.donorsMesh,
+      this.acceptorsMesh,
+      this.neutralImpuritiesMesh,
+      this.scatterFlashMesh,
+    ]) {
+      mesh.frustumCulled = false;
+    }
+
     this.group.add(
       this.electronsMesh,
       this.holesMesh,
       this.donorsMesh,
       this.acceptorsMesh,
+      this.neutralImpuritiesMesh,
       this.scatterFlashMesh,
       this.tracerTrails,
       this.fieldArrowGroup
@@ -249,12 +305,18 @@ export class CarrierFieldSystem {
     (this.holesMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.5 * theme.emissiveScale;
     (this.donorsMesh.material as THREE.MeshStandardMaterial).color.setHex(roleHex.donor);
     (this.donorsMesh.material as THREE.MeshStandardMaterial).emissive.setHex(roleHex.donor);
-    (this.donorsMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.35 * theme.emissiveScale;
+    (this.donorsMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.68 * theme.emissiveScale;
     (this.acceptorsMesh.material as THREE.MeshStandardMaterial).color.setHex(roleHex.acceptor);
     (this.acceptorsMesh.material as THREE.MeshStandardMaterial).emissive.setHex(roleHex.acceptor);
-    (this.acceptorsMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.35 * theme.emissiveScale;
+    (this.acceptorsMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.68 * theme.emissiveScale;
+    (this.neutralImpuritiesMesh.material as THREE.MeshStandardMaterial).color.setHex(roleHex.lattice);
+    (this.neutralImpuritiesMesh.material as THREE.MeshStandardMaterial).emissive.setHex(roleHex.lattice);
+    (this.neutralImpuritiesMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.28 * theme.emissiveScale;
     (this.tracerTrails.material as THREE.LineBasicMaterial).color.setHex(roleHex.electron);
     (this.scatterFlashMesh.material as THREE.MeshBasicMaterial).opacity = 0.65 * macroBodyFade;
+
+    const dopingSample =
+      stage === 'doping' ? computeDopingParticleSample(snap.eq, snap.probe.n_cm3, snap.probe.p_cm3) : null;
 
     // Determine visible electron/hole budgets
     const eScale = highlightedTarget === 'electrons' ? 1.4 : 1.0;
@@ -294,9 +356,12 @@ export class CarrierFieldSystem {
         p.prevU = p.u;
       }
 
-      // Local electric field drift (electrons move opposite to E)
+      // Local electric field drift: use physical signed velocity mapping when provided by solver (no early clamp!)
+      const vnArr = snap.spatial.vn_cms;
       const E_local = interpField(EArr, p.u);
-      const driftU = -Math.max(-1.6, Math.min(1.6, E_local / 3200));
+      const driftU = vnArr
+        ? mapPhysicalDriftToDisplayU(interpField(vnArr, p.u))
+        : -Math.max(-1.6, Math.min(1.6, E_local / 3200));
       const mosfetFlow =
         stage === 'mosfet' && (snap.mosfet?.Vgs ?? 0) > (snap.mosfet?.Vt ?? 1)
           ? 0.22 * Math.min(2.5, (snap.mosfet?.Vds ?? 0))
@@ -371,9 +436,12 @@ export class CarrierFieldSystem {
         ((p.prevU < pu && p.u >= pu) || (p.prevU > pu && p.u <= pu));
       const recombPulse = stage === 'recombination' && p.u > -0.7 && p.u < 0.2 && Math.random() < 0.015;
 
-      const visibleCount = Math.floor(MAX_ELECTRONS * (0.25 + 0.75 * localDens) * macroBodyFade);
+      const visibleCount = dopingSample
+        ? Math.round(dopingSample.electrons * macroBodyFade)
+        : Math.floor(MAX_ELECTRONS * (0.25 + 0.75 * localDens) * macroBodyFade);
       const hiddenByCut = p.z > zMaxAllowed;
-      if (i > visibleCount || hiddenByCut || (stage === 'mos' && p.u > -0.25 && snap.mos?.regime !== 'strong-inversion' && localDens < 0.15)) {
+      const exceedsBudget = dopingSample ? i >= visibleCount : i > visibleCount;
+      if (exceedsBudget || hiddenByCut || (stage === 'mos' && p.u > -0.25 && snap.mos?.regime !== 'strong-inversion' && localDens < 0.15)) {
         this.dummy.scale.setScalar(0.0001);
         this.dummy.position.set(0, -50, 0);
       } else {
@@ -385,7 +453,7 @@ export class CarrierFieldSystem {
       this.dummy.updateMatrix();
       this.electronsMesh.setMatrixAt(i, this.dummy.matrix);
 
-      if ((p.flash > 0.15 || crossedProbe || recombPulse) && flashCursor < 36 && !hiddenByCut) {
+      if (!exceedsBudget && (p.flash > 0.15 || crossedProbe || recombPulse) && flashCursor < 36 && !hiddenByCut) {
         const fx = crossedProbe ? shiftX(pu) : shiftX(p.u);
         this.dummy.position.set(fx, p.y * this.halfY, p.z * this.halfZ);
         this.dummy.scale.setScalar(crossedProbe || recombPulse ? 1.75 : p.flash * 1.35);
@@ -446,8 +514,11 @@ export class CarrierFieldSystem {
       if (stage === 'mos' && p.u < -0.25) p.u = -0.1;
       if (stage === 'ms' && p.u < 0) p.u = 0.25;
 
+      const vpArr = snap.spatial.vp_cms;
       const E_local = interpField(EArr, p.u);
-      const driftU = Math.max(-1.4, Math.min(1.4, E_local / 4200));
+      const driftU = vpArr
+        ? mapPhysicalDriftToDisplayU(interpField(vpArr, p.u))
+        : Math.max(-1.4, Math.min(1.4, E_local / 4200));
 
       if (Math.random() < scatterRate * dt * 0.5) {
         p.vx = (Math.random() - 0.5) * 1.5 * thermalAmp;
@@ -470,8 +541,11 @@ export class CarrierFieldSystem {
       p.y = Math.max(-0.88, Math.min(0.88, p.y));
       p.z = Math.max(-0.88, Math.min(0.88, p.z));
 
-      const showInStage = !(stage === 'doping' && snap.eq.p0 < 1e10) && localDens > 0.08;
-      if (!showInStage || p.z > zMaxAllowed || i > Math.floor(MAX_HOLES * localDens * macroBodyFade)) {
+      const holeVisibleBudget = dopingSample
+        ? Math.round(dopingSample.holes * macroBodyFade)
+        : Math.floor(MAX_HOLES * localDens * macroBodyFade);
+      const showInStage = dopingSample ? i < holeVisibleBudget : localDens > 0.08 && i <= holeVisibleBudget;
+      if (!showInStage || p.z > zMaxAllowed) {
         this.dummy.scale.setScalar(0.0001);
         this.dummy.position.set(0, -50, 0);
       } else {
@@ -484,43 +558,88 @@ export class CarrierFieldSystem {
     }
     this.holesMesh.instanceMatrix.needsUpdate = true;
 
-    // Update fixed ionized Donor (P+) and Acceptor (B-) cages inside space-charge or doped zones
+    // Update fixed ionized Donor (P+), Acceptor (B-), and un-ionized neutral impurities (P^0/B^0)
     let dIdx = 0;
     let aIdx = 0;
+    let nImpIdx = 0;
     const ionScale = highlightedTarget === 'depletion-ions' ? 1.45 : 1.0;
-    for (let ix = 0; ix < 16; ix++) {
-      const u = -0.92 + (ix / 15) * 1.84;
-      const rho = interpField(rhoArr, u);
-      const showDonor =
-        rho > 1e-6 ||
-        (stage === 'doping' && snap.eq.NdIonized > 1e13) ||
-        (stage === 'transport' && snap.eq.Nd > 1e13) ||
-        ((stage === 'jfet' || stage === 'mesfet') && Math.abs(u) < 0.65);
-      const showAcceptor =
-        rho < -1e-6 ||
-        (stage === 'doping' && snap.eq.NaIonized > 1e13) ||
-        (stage === 'mos' && u > -0.25 && (snap.mos?.psiS ?? 0) > 0.05 && u < -0.25 + 0.55);
 
-      for (let iy = -1; iy <= 1; iy += 2) {
-        for (let iz = -1; iz <= 1; iz += 2) {
-          const zVal = iz * 0.48;
-          if (zVal > zMaxAllowed) continue;
-          const posX = shiftX(u);
-          const posY = iy * 0.42 * this.halfY;
-          const posZ = zVal * this.halfZ;
-          if (showDonor && dIdx < MAX_IONS) {
-            this.dummy.position.set(posX, posY, posZ);
-            this.dummy.rotation.set(0.3, 0.5, 0);
-            this.dummy.scale.setScalar((rho > 1e-6 ? 1.25 : 0.72) * ionScale * fadeSize);
-            this.dummy.updateMatrix();
-            this.donorsMesh.setMatrixAt(dIdx++, this.dummy.matrix);
-          }
-          if (showAcceptor && aIdx < MAX_IONS) {
-            this.dummy.position.set(posX, posY, posZ);
-            this.dummy.rotation.set(0.3, 0.5, 0);
-            this.dummy.scale.setScalar((rho < -1e-6 ? 1.25 : 0.72) * ionScale * fadeSize);
-            this.dummy.updateMatrix();
-            this.acceptorsMesh.setMatrixAt(aIdx++, this.dummy.matrix);
+    if (dopingSample) {
+      // Strictly stationary 1:1 sampled sites for Module ②: never move or drift across the crystal
+      const ndPlusVis = Math.min(MAX_IONS, dopingSample.ndPlus);
+      const ndNeutVis = Math.min(MAX_IONS - ndPlusVis, dopingSample.ndNeutral);
+      const naMinusVis = Math.min(MAX_IONS, dopingSample.naMinus);
+      const naNeutVis = Math.min(MAX_IONS - naMinusVis, dopingSample.naNeutral);
+
+      for (let i = 0; i < ndPlusVis; i++) {
+        const s = this.donorSites[i];
+        if (s.z > zMaxAllowed) continue;
+        this.dummy.position.set(shiftX(s.u), s.y * this.halfY, s.z * this.halfZ);
+        this.dummy.rotation.set(0.3, 0.5, 0);
+        this.dummy.scale.setScalar(0.95 * ionScale * fadeSize);
+        this.dummy.updateMatrix();
+        this.donorsMesh.setMatrixAt(dIdx++, this.dummy.matrix);
+      }
+      for (let i = 0; i < ndNeutVis; i++) {
+        const s = this.donorSites[ndPlusVis + i];
+        if (s.z > zMaxAllowed) continue;
+        this.dummy.position.set(shiftX(s.u), s.y * this.halfY, s.z * this.halfZ);
+        this.dummy.rotation.set(0.15, 0.3, 0);
+        this.dummy.scale.setScalar(0.92 * fadeSize);
+        this.dummy.updateMatrix();
+        if (nImpIdx < MAX_IONS * 2) this.neutralImpuritiesMesh.setMatrixAt(nImpIdx++, this.dummy.matrix);
+      }
+      for (let i = 0; i < naMinusVis; i++) {
+        const s = this.acceptorSites[i];
+        if (s.z > zMaxAllowed) continue;
+        this.dummy.position.set(shiftX(s.u), s.y * this.halfY, s.z * this.halfZ);
+        this.dummy.rotation.set(0.25, 0.45, 0);
+        this.dummy.scale.setScalar(0.92 * ionScale * fadeSize);
+        this.dummy.updateMatrix();
+        this.acceptorsMesh.setMatrixAt(aIdx++, this.dummy.matrix);
+      }
+      for (let i = 0; i < naNeutVis; i++) {
+        const s = this.acceptorSites[naMinusVis + i];
+        if (s.z > zMaxAllowed) continue;
+        this.dummy.position.set(shiftX(s.u), s.y * this.halfY, s.z * this.halfZ);
+        this.dummy.rotation.set(0.15, 0.3, 0);
+        this.dummy.scale.setScalar(0.92 * fadeSize);
+        this.dummy.updateMatrix();
+        if (nImpIdx < MAX_IONS * 2) this.neutralImpuritiesMesh.setMatrixAt(nImpIdx++, this.dummy.matrix);
+      }
+    } else {
+      for (let ix = 0; ix < 16; ix++) {
+        const u = -0.92 + (ix / 15) * 1.84;
+        const rho = interpField(rhoArr, u);
+        const showDonor =
+          rho > 1e-6 ||
+          (stage === 'transport' && snap.eq.Nd > 1e13) ||
+          ((stage === 'jfet' || stage === 'mesfet') && Math.abs(u) < 0.65);
+        const showAcceptor =
+          rho < -1e-6 ||
+          (stage === 'mos' && u > -0.25 && (snap.mos?.psiS ?? 0) > 0.05 && u < -0.25 + 0.55);
+
+        for (let iy = -1; iy <= 1; iy += 2) {
+          for (let iz = -1; iz <= 1; iz += 2) {
+            const zVal = iz * 0.48;
+            if (zVal > zMaxAllowed) continue;
+            const posX = shiftX(u);
+            const posY = iy * 0.42 * this.halfY;
+            const posZ = zVal * this.halfZ;
+            if (showDonor && dIdx < MAX_IONS) {
+              this.dummy.position.set(posX, posY, posZ);
+              this.dummy.rotation.set(0.3, 0.5, 0);
+              this.dummy.scale.setScalar((rho > 1e-6 ? 1.25 : 0.72) * ionScale * fadeSize);
+              this.dummy.updateMatrix();
+              this.donorsMesh.setMatrixAt(dIdx++, this.dummy.matrix);
+            }
+            if (showAcceptor && aIdx < MAX_IONS) {
+              this.dummy.position.set(posX, posY, posZ);
+              this.dummy.rotation.set(0.3, 0.5, 0);
+              this.dummy.scale.setScalar((rho < -1e-6 ? 1.25 : 0.72) * ionScale * fadeSize);
+              this.dummy.updateMatrix();
+              this.acceptorsMesh.setMatrixAt(aIdx++, this.dummy.matrix);
+            }
           }
         }
       }
@@ -537,8 +656,15 @@ export class CarrierFieldSystem {
       this.dummy.updateMatrix();
       this.acceptorsMesh.setMatrixAt(k, this.dummy.matrix);
     }
+    for (let k = nImpIdx; k < MAX_IONS * 2; k++) {
+      this.dummy.scale.setScalar(0.0001);
+      this.dummy.position.set(0, -50, 0);
+      this.dummy.updateMatrix();
+      this.neutralImpuritiesMesh.setMatrixAt(k, this.dummy.matrix);
+    }
     this.donorsMesh.instanceMatrix.needsUpdate = true;
     this.acceptorsMesh.instanceMatrix.needsUpdate = true;
+    this.neutralImpuritiesMesh.instanceMatrix.needsUpdate = true;
 
     // 3D Electric Field Vector Array (revealed progressively behind Poisson Sweep Curtain 1)
     const isPoissonSweep = stage === 'pn' || stage === 'solar' || stage === 'ms' || stage === 'mos';

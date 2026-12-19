@@ -10,6 +10,7 @@ import { FloatingTraceGhost } from './overlay/FloatingTraceGhost';
 import { LawContinuumLayer } from './overlay/LawContinuumLayer';
 import { SpatialSymbolDirector } from './overlay/SpatialSymbolDirector';
 import { WorldOverlayCanvas } from './overlay/WorldOverlayCanvas';
+import { describeDopingRegime } from './physics/silicon';
 import type { PhysicsSnapshot } from './physics/snapshot';
 import { getStageConfig } from './state/stages';
 import { AppStore } from './state/store';
@@ -254,21 +255,28 @@ function bootstrap(): void {
     if (zcutWrap) zcutWrap.style.opacity = inLattice || inLawLayer ? '0.45' : '1';
     sliderProbe.value = String(state.probeU);
     const scalePrefix = inLattice ? '晶格微镜 @ ' : inLawLayer ? '法则环 @ ' : '';
-    probeReadout.textContent = `${scalePrefix}${snap.probe.regionLabel} · n=${snap.probe.n_cm3.toExponential(1)}`;
+    probeReadout.textContent =
+      state.stage === 'doping'
+        ? `${scalePrefix}${snap.probe.regionLabel} · n=${snap.eq.n0.toExponential(2)} · p=${snap.eq.p0.toExponential(2)}`
+        : `${scalePrefix}${snap.probe.regionLabel} · n=${snap.probe.n_cm3.toExponential(1)}`;
 
     sliderEmergence.value = String(state.emergenceT);
     btnPlay.textContent = state.emergencePlaying && state.emergenceSpeed > 0 ? '⏸ 暂停' : '▶ 显化';
     btnPlay.classList.toggle('active', state.emergencePlaying && state.emergenceSpeed > 0);
     btnReverse.classList.toggle('active', state.emergencePlaying && state.emergenceSpeed < 0);
 
-    // Narrative from nearest milestone <= emergenceT (cached to avoid 60Hz KaTeX churn)
+    // Narrative from nearest milestone <= emergenceT; Module ② last milestone reflects live equilibrium state
     let activeMs = cfg.milestones[0];
     for (const ms of cfg.milestones) {
       if (state.emergenceT >= ms.t - 0.08) activeMs = ms;
     }
-    if (activeMs.narrative !== lastNarrative) {
-      lastNarrative = activeMs.narrative;
-      renderRichText(emergenceNarrative, activeMs.narrative);
+    const narrativeText =
+      state.stage === 'doping' && activeMs.t >= 0.9
+        ? describeDopingRegime(snap.eq).bottomNarrative
+        : activeMs.narrative;
+    if (narrativeText !== lastNarrative) {
+      lastNarrative = narrativeText;
+      renderRichText(emergenceNarrative, narrativeText);
     }
 
     milestoneDots.querySelectorAll('.milestone-btn').forEach((el) => {

@@ -188,7 +188,7 @@ export class DiegeticHandles {
             label: '⇅ 外加电场 $\\mathcal{E}$',
             axis: 'y',
             paramKey: 'Eext',
-            min: 0,
+            min: -25000,
             max: 25000,
             step: 100,
             sensitivity: 8000,

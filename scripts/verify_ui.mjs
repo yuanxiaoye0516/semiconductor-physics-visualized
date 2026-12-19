@@ -165,6 +165,41 @@ async function main() {
     assert(!s3.hasRawSvg, 'Stage 3 SVG contains raw unrendered subscript');
     await page.screenshot({ path: path.join(SCRATCH_DIR, 'v6_stage3_drift_formula.png') });
 
+    // 2b. Stage ③ zero-field hides directional arrows & negative-field flips arrows synchronously
+    await page.evaluate(() => {
+      const s = window.__APP_STORE__;
+      s.updateParam('Eext', 0);
+    });
+    await sleep(300);
+    const s3Zero = await page.evaluate(() => ({
+      lines: [...document.querySelectorAll('#world-svg line[marker-end]')].length,
+      text: document.getElementById('world-svg')?.textContent ?? '',
+    }));
+    assert(s3Zero.lines === 0 && s3Zero.text.includes('无定向漂移'), `Stage 3 zero-field should hide arrows: ${JSON.stringify(s3Zero)}`);
+
+    await page.evaluate(() => {
+      const s = window.__APP_STORE__;
+      s.updateParam('Eext', -2200);
+    });
+    await sleep(300);
+    const s3Neg = await page.evaluate(() => {
+      const lines = [...document.querySelectorAll('#world-svg line[marker-end]')].map((l) => ({
+        marker: l.getAttribute('marker-end') ?? '',
+        x1: parseFloat(l.getAttribute('x1') ?? '0'),
+        x2: parseFloat(l.getAttribute('x2') ?? '0'),
+      }));
+      const eLine = lines.find((l) => l.marker.includes('arrow-field'));
+      const vLine = lines.find((l) => l.marker.includes('arrow-electron'));
+      return {
+        eDir: eLine ? eLine.x2 - eLine.x1 : 0,
+        vDir: vLine ? vLine.x2 - vLine.x1 : 0,
+        hasRawSvg: /[A-Za-z]_[A-Za-z0-9{]/.test(document.getElementById('world-svg')?.textContent ?? ''),
+        katexErr: document.querySelectorAll('.katex-error').length,
+      };
+    });
+    assert(s3Neg.eDir < 0 && s3Neg.vDir > 0, `Stage 3 negative-field arrows should flip (E left, v_n right): ${JSON.stringify(s3Neg)}`);
+    assert(!s3Neg.hasRawSvg && s3Neg.katexErr === 0, `Stage 3 negative-field math render error: ${JSON.stringify(s3Neg)}`);
+
     // 3. Stage ⑤ Recombination auto-enables lit white room background (no ugly left cylinder!)
     await page.evaluate(() => {
       const s = window.__APP_STORE__;
@@ -468,7 +503,7 @@ async function main() {
             const bar = document.querySelector('.ouro-bridge-bar')?.getBoundingClientRect();
             const lump = Array.from(document.querySelectorAll('.tactile-token[data-symbol-id]:not(.interactive)'))
               .map((e) => e.textContent?.trim() ?? '')
-              .filter((t) => /[=;≈]|持续光照|关灯衰减/.test(t) || /,(?!\s*(?:drift|diff|sat|off|max|sub|SRH)\b)/i.test(t));
+              .filter((t) => /[=;≈]|持续光照|关灯衰减/.test(t) || /,(?!\s*(?:drift|diff|sat|off|max|sub|SRH)\b)(?!(?:n|p)\b)/i.test(t));
             const rawCmd = (document.body.innerText.match(/\\[a-zA-Z]+/g) ?? []).join(',');
             return {
               kErr: kErr.length ? Array.from(kErr).map((e) => e.textContent).join('|') : '',
@@ -499,18 +534,60 @@ async function main() {
     await sleep(220);
     await page.screenshot({ path: path.join(SCRATCH_DIR, 'v71_stage1_dos_fixed.png') });
 
-    // Verify pulsing .target-hint click advances ring-drop steps (doping step 1 -> step 2)
+    // Verify pulsing .target-hint click advances ring-drop steps (doping 9-step chain: step 6 -> step 7)
     await page.evaluate(() => {
       window.__APP_STORE__.setStage('doping');
       window.__APP_STORE__.patchState({ zoomScale: 0.20, emergenceT: 1.0, emergencePlaying: false });
     });
     await sleep(160);
-    await page.$$('.tactile-dot').then((ds) => ds[1]?.click());
+    const d9Count = await page.$$eval('.tactile-dot', (els) => els.length);
+    assert(d9Count === 9, `Expected 9 steps on doping full chain, got ${d9Count}`);
+    await page.$$('.tactile-dot').then((ds) => ds[6]?.click());
     await sleep(160);
     await page.click('.tactile-token.target-hint');
     await sleep(500);
     const dopStep = await page.$eval('.tactile-stage', (e) => e.getAttribute('data-step-idx'));
-    assert(dopStep === '2', `Expected ring-drop target-hint click on doping to advance to step 2, got ${dopStep}`);
+    assert(dopStep === '7', `Expected ring-drop target-hint click on doping step 6 to advance to step 7, got ${dopStep}`);
+
+    // Verify Module ② P-type 397K consistency across SVG bands, bottom narrative, and trace ghost toolbar
+    await page.evaluate(() => {
+      window.__APP_STORE__.setStage('doping');
+      window.__APP_STORE__.updateParam('dopingType', 'p');
+      window.__APP_STORE__.updateParam('Na', 1e16);
+      window.__APP_STORE__.updateParam('Nd', 0);
+      window.__APP_STORE__.updateParam('T', 397);
+      window.__APP_STORE__.patchState({ zoomScale: 0.55, emergenceT: 1.0, emergencePlaying: false });
+    });
+    await sleep(360);
+    const p397Check = await page.evaluate(() => {
+      const svgTxt = document.querySelector('#world-svg')?.textContent ?? '';
+      const narTxt = document.querySelector('#emergence-narrative')?.textContent ?? '';
+      const combined = svgTxt + '\n' + narTxt;
+      return {
+        svgTxt,
+        narTxt,
+        hasP0Formula: combined.includes('p₀ ≈ N_A - N_D') || combined.includes('p0') || narTxt.includes('N_A−N_D') || narTxt.includes('NA−ND'),
+        hasBadRoom: svgTxt.includes('室温') || narTxt.includes('室温'),
+        hasBadChip: combined.includes('芯片稳定工作区'),
+        hasBadNd: combined.includes('n₀≈N_D') || combined.includes('n₀ ≈ N_D'),
+        hasAll6: ['E_c', 'E_v', 'E_i', 'E_F', 'E_D', 'E_A'].every((k) => {
+          const stem = k.replace('_', '');
+          return svgTxt.includes(stem);
+        }),
+        curveBtns: document.querySelectorAll('[data-doping-curve]').length,
+        viewBtns: document.querySelectorAll('[data-doping-view]').length,
+      };
+    });
+    assert(!p397Check.hasBadRoom, `397K wrongly labeled as 室温: ${p397Check.svgTxt} | ${p397Check.narTxt}`);
+    assert(!p397Check.hasBadChip, `Found forbidden 芯片稳定工作区 phrasing`);
+    assert(!p397Check.hasBadNd, `P-type 397K wrongly shows n0≈ND: ${p397Check.svgTxt}`);
+    assert(p397Check.hasAll6, `Missing 1 of 6 band level labels on doping SVG: ${p397Check.svgTxt}`);
+    assert(p397Check.curveBtns === 3 && p397Check.viewBtns === 2, `Missing doping trace ghost controls: ${JSON.stringify(p397Check)}`);
+    await page.screenshot({ path: path.join(SCRATCH_DIR, 'doping_p397_consistency.png') });
+    await page.click('[data-doping-view="ion"]');
+    await sleep(180);
+    await page.screenshot({ path: path.join(SCRATCH_DIR, 'doping_p397_ionization.png') });
+    await page.click('[data-doping-view="conc"]');
 
     // 10. v7.1 Crystal Layer Sky Tokens: zero overlap, zero HUD collision, & dive stays visible
     for (const sid of allStages) {
@@ -539,19 +616,19 @@ async function main() {
       assert(!skyCheck, `Crystal sky collision on ${sid}: ${skyCheck}`);
     }
 
-    // Verify clicking drift -> mun keeps unfolded equation visible (zoomScale < 1.35) & Esc folds back
+    // Verify clicking drift -> mu_eff keeps unfolded equation visible (zoomScale < 1.35) & Esc folds back
     await page.evaluate(() => {
       window.__APP_STORE__.setStage('drift');
       window.__APP_STORE__.patchState({ zoomScale: 0.52, emergenceT: 1.0, emergencePlaying: false });
     });
     await sleep(220);
-    await page.click('.world-sym-token[data-symbol-id="mun"]');
+    await page.click('.world-sym-token[data-symbol-id="mu_eff"]');
     await sleep(200);
     const driftDive = await page.evaluate(() => ({
       zoom: window.__APP_STORE__.getState().zoomScale,
       unfoldVisible: Boolean(document.querySelector('.inline-unfold-equation') && getComputedStyle(document.querySelector('.inline-unfold-equation')).display !== 'none'),
     }));
-    assert(driftDive.zoom < 1.35 && driftDive.unfoldVisible, `drift->mun vanished: ${JSON.stringify(driftDive)}`);
+    assert(driftDive.zoom < 1.35 && driftDive.unfoldVisible, `drift->mu_eff vanished: ${JSON.stringify(driftDive)}`);
 
     // Verify 2-level unfold + #btn-dive-back folds back exactly 1 level cleanly
     await page.evaluate(() => {

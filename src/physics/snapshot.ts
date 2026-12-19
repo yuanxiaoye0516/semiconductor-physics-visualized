@@ -10,17 +10,20 @@ import { solveSolarCell, type SolarCellResult } from './solarCell';
 import {
   computeDosFermiProfile,
   computeTempRegimeCurve,
+  DRIFT_BAR_LENGTH_CM,
   solveDriftScattering,
   solveEquilibriumCarriers,
   type DosFermiProfile,
   type DriftScatteringResult,
   type EquilibriumResult,
+  type TempRegimePoint,
 } from './silicon';
 import { solveTransport, type TransportProfile } from './transport';
 import { applyContactTransition, type ContactTransitionState } from './contactTransition';
 
 export interface SpatialSlice {
   u: number[];
+  x_cm?: number[];
   rho_Ccm3: number[];
   Efield_Vcm: number[];
   psi_V: number[];
@@ -33,8 +36,14 @@ export interface SpatialSlice {
   p_cm3: number[];
   dnDx?: number[];
   Sn?: number[];
+  Sp?: number[];
   JnDiff?: number[];
+  JpDiff?: number[];
   JnDrift?: number[];
+  JpDrift?: number[];
+  Jtotal?: number[];
+  vn_cms?: number[];
+  vp_cms?: number[];
 }
 
 export interface ProbeLocalPhysics {
@@ -52,8 +61,14 @@ export interface ProbeLocalPhysics {
   efp_eV: number;
   dnDx: number;
   Sn: number;
+  Sp: number;
   JnDiff: number;
+  JpDiff: number;
   JnDrift: number;
+  JpDrift: number;
+  Jtotal: number;
+  vn_cms: number;
+  vp_cms: number;
 }
 
 export interface PhysicsSnapshot {
@@ -63,7 +78,7 @@ export interface PhysicsSnapshot {
   eq: EquilibriumResult;
   drift: DriftScatteringResult;
   dosFermi: DosFermiProfile;
-  tempCurve: { T: number; log10Maj: number; log10Ni: number }[];
+  tempCurve: TempRegimePoint[];
   photo: { lampOn: boolean; deltaN_cm3: number; JL_mAcm2: number };
   recomb: {
     g_cm3s: number;
@@ -112,18 +127,17 @@ function buildUniformFlatSlice(eq: EquilibriumResult, samples = 121): SpatialSli
   const n: number[] = [];
   const p: number[] = [];
 
-  // Reference uniform flat slice to midgap (0 eV) so doping moves E_F rather than shifting E_c/E_v!
-  const eiVal = 0;
+  // Reference uniform flat slice to midgap (0 eV) using unified equilibrium energies
   for (let i = 0; i < samples; i++) {
     u.push(-1 + (2 * i) / (samples - 1));
     rho.push(0);
     Ef.push(0);
     psi.push(0);
-    ei.push(eiVal);
-    ec.push(eiVal + eq.Eg / 2);
-    ev.push(eiVal - eq.Eg / 2);
-    efn.push(eiVal + eq.efRelEi);
-    efp.push(eiVal + eq.efRelEi);
+    ei.push(eq.ei_eV);
+    ec.push(eq.ec_eV);
+    ev.push(eq.ev_eV);
+    efn.push(eq.ef_eV);
+    efp.push(eq.ef_eV);
     n.push(eq.n0);
     p.push(eq.p0);
   }
@@ -181,14 +195,15 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
     eq.p0 + photoDeltaN
   );
   const transport = solveTransport({
-    Nd: stage === 'recombination' ? params.Nd : Math.max(1e15, effectiveNd),
-    Na: 0,
+    Nd: stage === 'recombination' ? params.Nd : effectiveNd,
+    Na: stage === 'recombination' ? 0 : effectiveNa,
     T: params.T,
     Eext: stage === 'transport' ? params.Eext : 0,
     gradStrength: stage === 'transport' ? params.gradStrength : 0,
     lightFlux: stage === 'recombination' ? (state.lampOn ? Math.max(0.15, params.lightFlux) : 0) : 0,
     tauN_us: params.tauN_us,
     equilibriumBalance: stage === 'transport' ? params.equilibriumBalance : false,
+    uniformPhotoDeltaN: stage === 'transport' && state.lampOn ? photoDeltaN : 0,
   });
 
   let pn: PNJunctionResult | null = null;
@@ -218,6 +233,7 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
   if (stage === 'drift') {
     const N = 121;
     const uArr: number[] = [];
+    const xCmArr: number[] = [];
     const rho: number[] = [];
     const EArr: number[] = [];
     const psi: number[] = [];
@@ -228,25 +244,44 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
     const efp: number[] = [];
     const nArr: number[] = [];
     const pArr: number[] = [];
-    const tiltSpanV = Math.max(-0.55, Math.min(0.55, (params.Eext / 15000) * 0.55));
+    const zeros: number[] = [];
+    const jnDriftArr: number[] = [];
+    const jpDriftArr: number[] = [];
+    const jTotArr: number[] = [];
+    const vnArr: number[] = [];
+    const vpArr: number[] = [];
+    const nUse = drift.n_cm3;
+    const pUse = drift.p_cm3;
+    const efnRelEi = Vt * Math.log(Math.max(Number.MIN_VALUE, nUse) / eq.ni);
+    const efpRelEi = -Vt * Math.log(Math.max(Number.MIN_VALUE, pUse) / eq.ni);
     for (let i = 0; i < N; i++) {
       const ui = -1 + (2 * i) / (N - 1);
-      const pv = -tiltSpanV * ui;
-      const eiV = -eq.efRelEi - pv;
+      const x_cm = 0.5 * ui * DRIFT_BAR_LENGTH_CM;
+      // True electrostatic potential psi(x) = -E * x (no artificial clamping!)
+      const pv = params.Eext === 0 || ui === 0 ? 0 : -params.Eext * x_cm;
+      const eiV = eq.ei_eV - pv;
       uArr.push(ui);
+      xCmArr.push(x_cm);
       rho.push(0);
       EArr.push(params.Eext);
       psi.push(pv);
       ei.push(eiV);
-      ec.push(eiV + eq.Eg / 2);
-      ev.push(eiV - eq.Eg / 2);
-      efn.push(-pv);
-      efp.push(-pv);
-      nArr.push(eq.n0);
-      pArr.push(eq.p0);
+      ec.push(eq.ec_eV - pv);
+      ev.push(eq.ev_eV - pv);
+      efn.push(eiV + efnRelEi);
+      efp.push(eiV + efpRelEi);
+      nArr.push(nUse);
+      pArr.push(pUse);
+      zeros.push(0);
+      jnDriftArr.push(drift.JnDrift_Acm2);
+      jpDriftArr.push(drift.JpDrift_Acm2);
+      jTotArr.push(drift.Jtotal_Acm2);
+      vnArr.push(drift.vn_cms);
+      vpArr.push(drift.vp_cms);
     }
     spatial = {
       u: uArr,
+      x_cm: xCmArr,
       rho_Ccm3: rho,
       Efield_Vcm: EArr,
       psi_V: psi,
@@ -257,13 +292,22 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       efp_eV: efp,
       n_cm3: nArr,
       p_cm3: pArr,
+      dnDx: zeros,
+      Sn: zeros,
+      Sp: zeros,
+      JnDiff: zeros,
+      JpDiff: zeros,
+      JnDrift: jnDriftArr,
+      JpDrift: jpDriftArr,
+      Jtotal: jTotArr,
+      vn_cms: vnArr,
+      vp_cms: vpArr,
     };
   } else if (stage === 'transport' || stage === 'recombination') {
     spatial = {
       u: transport.u,
-      rho_Ccm3: transport.u.map((v, idx) =>
-        transport.selfConsistentEquilibrium ? 1.6e-19 * (transport.n[idx] * 0.02 * (v > 0 ? 1 : -1)) : 0
-      ),
+      x_cm: transport.xUm.map((x) => x * 1e-4),
+      rho_Ccm3: transport.rho_Ccm3,
       Efield_Vcm: transport.Efield,
       psi_V: transport.psi,
       ec_eV: transport.ec,
@@ -275,8 +319,14 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       p_cm3: transport.p,
       dnDx: transport.dnDx,
       Sn: transport.Sn,
+      Sp: transport.Sp,
       JnDiff: transport.JnDiff,
+      JpDiff: transport.JpDiff,
       JnDrift: transport.JnDrift,
+      JpDrift: transport.JpDrift,
+      Jtotal: transport.Jtotal,
+      vn_cms: transport.vn_cms,
+      vp_cms: transport.vp_cms,
     };
   } else if (stage === 'pn') {
     pn = solvePNJunction(params.Na, params.Nd, params.T, params.Vbias, 141, params.Wp_um, params.Wn_um);
@@ -447,8 +497,8 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
 
   // Diegetic Lamp Photogeneration: hν > Eg illuminates semiconductor, generates excess e-h pairs,
   // splits quasi-Fermi levels E_Fn / E_Fp, and shifts PN/MS J-V curve down by -J_L (4th quadrant photovoltaic effect!).
-  // Stage 5 (recombination) already computes exact exponential optical injection via solveTransport.
-  if (state.lampOn && stage !== 'recombination') {
+  // Stages drift / transport / recombination already incorporate photoDeltaN self-consistently in their solver inputs.
+  if (state.lampOn && stage !== 'recombination' && stage !== 'drift' && stage !== 'transport') {
     const nextN = [...spatial.n_cm3];
     const nextP = [...spatial.p_cm3];
     const nextEfn = [...spatial.efn_eV];
@@ -509,10 +559,20 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       ? interpolateArray(spatial.dnDx, uG, probeU)
       : (spatial.n_cm3[idx + 1] - spatial.n_cm3[idx - 1]) / (du * 0.5 * windowCm);
   const Sn = spatial.Sn ? interpolateArray(spatial.Sn, uG, probeU) : -eq.Dn * dnDx;
+  const Sp = spatial.Sp ? interpolateArray(spatial.Sp, uG, probeU) : 0;
   const JnDiff = spatial.JnDiff ? interpolateArray(spatial.JnDiff, uG, probeU) : -1.602176634e-19 * Sn;
+  const JpDiff = spatial.JpDiff ? interpolateArray(spatial.JpDiff, uG, probeU) : 1.602176634e-19 * Sp;
   const JnDrift = spatial.JnDrift
     ? interpolateArray(spatial.JnDrift, uG, probeU)
     : 1.602176634e-19 * nVal * eq.muN * evalE;
+  const JpDrift = spatial.JpDrift
+    ? interpolateArray(spatial.JpDrift, uG, probeU)
+    : 1.602176634e-19 * pVal * eq.muP * evalE;
+  const Jtotal = spatial.Jtotal
+    ? interpolateArray(spatial.Jtotal, uG, probeU)
+    : JnDrift + JpDrift + JnDiff + JpDiff;
+  const vn_cms = spatial.vn_cms ? interpolateArray(spatial.vn_cms, uG, probeU) : -eq.muN * evalE;
+  const vp_cms = spatial.vp_cms ? interpolateArray(spatial.vp_cms, uG, probeU) : eq.muP * evalE;
 
   let regionLabel = '硅晶体内部';
   let regionKind: ProbeLocalPhysics['regionKind'] = 'intrinsic';
@@ -521,23 +581,19 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
     regionKind = 'intrinsic';
   } else if (stage === 'doping') {
     regionLabel =
-      params.dopingType === 'n'
-        ? 'N 型硅（施主 P⁺ 提供电子）'
-        : params.dopingType === 'p'
-          ? 'P 型硅（受主 B⁻ 提供空穴）'
-          : params.dopingType === 'compensated'
-            ? `补偿硅（|N_D-N_A|=${Math.abs(params.Nd - params.Na).toExponential(1)}）`
-            : '纯净硅晶体';
+      eq.materialType === 'n'
+        ? `N 型硅（施主 P⁺ 电离 ${(eq.ionRatioD * 100).toFixed(1)}%）`
+        : eq.materialType === 'p'
+          ? `P 型硅（受主 B⁻ 电离 ${(eq.ionRatioA * 100).toFixed(1)}%）`
+          : eq.materialType === 'compensated-neutral'
+            ? `完全补偿硅（N_D ≈ N_A = ${eq.Nd.toExponential(1)}）`
+            : '纯净本征硅晶体';
     regionKind =
-      params.dopingType === 'n'
+      eq.materialType === 'n'
         ? 'n-neutral'
-        : params.dopingType === 'p'
+        : eq.materialType === 'p'
           ? 'p-neutral'
-          : params.dopingType === 'compensated'
-            ? params.Nd >= params.Na
-              ? 'n-neutral'
-              : 'p-neutral'
-            : 'intrinsic';
+          : 'intrinsic';
   } else if (stage === 'drift') {
     regionLabel = drift.satRatio > 0.65 ? '强电场区（速度趋向饱和 v_sat）' : '均匀电场漂移区';
     regionKind = 'n-neutral';
@@ -640,8 +696,14 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
     efp_eV: evalEfp,
     dnDx,
     Sn,
+    Sp,
     JnDiff,
+    JpDiff,
     JnDrift,
+    JpDrift,
+    Jtotal,
+    vn_cms,
+    vp_cms,
   };
 
   const tauS_rc = Math.max(0.05, params.tauN_us) * 1e-6;
