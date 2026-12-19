@@ -1,0 +1,26 @@
+{
+  "name": "semiconductor-physics-visualized",
+  "version": "1.0.0",
+  "private": true,
+  "description": "知识显化·半导体物理 — 跨尺度交互式半导体物理认知显化三维世界",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "test": "vitest run",
+    "verify": "node scripts/verify_ui.mjs"
+  },
+  "dependencies": {
+    "katex": "^0.16.21",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/katex": "^0.16.7",
+    "@types/three": "^0.174.0",
+    "puppeteer-core": "^24.4.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.8"
+  }
+}

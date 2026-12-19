@@ -1,0 +1,912 @@
+import type { PhysicsSnapshot } from '../physics/snapshot';
+import { getSymbolNode } from '../math/symbolDictionary';
+import type { AppState } from '../state/types';
+import { getRoleColors, getThemeTokens } from '../theme/palette';
+import { setSvgMathText } from '../utils/richText';
+import type { SiliconWorld3D } from '../world3d/SiliconWorld3D';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function smoothstep(a: number, b: number, x: number): number {
+  const u = Math.max(0, Math.min(1, (x - a) / Math.max(1e-5, b - a)));
+  return u * u * (3 - 2 * u);
+}
+
+function el<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string | number>
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    node.setAttribute(k, String(v));
+  }
+  return node;
+}
+
+/**
+ * Fullscreen transparent SVG overlay locked frame-by-frame to SiliconWorld3D's camera.
+ * Draws:
+ *  - Local tangent slope right-triangle (Δx, Δn) directly on the 3D n(x) curve
+ *  - Cross-section diffusion flux vector S_n & 180°-flipped current vector J_n,diff
+ *  - MOSFET/JFET trapezoidal charge geometry & BJT base minority slope triangle
+ *  - Luminous Bezier tether connecting hovered/dived symbols to their 3D crystal origin
+ */
+export class WorldOverlayCanvas {
+  private svg: SVGSVGElement;
+  private symbolAnchorProvider: (symbolId: string) => { x: number; y: number } | null;
+
+  constructor(
+    svg: SVGSVGElement,
+    symbolAnchorProvider: (symbolId: string) => { x: number; y: number } | null
+  ) {
+    this.svg = svg;
+    this.symbolAnchorProvider = symbolAnchorProvider;
+  }
+
+  render(
+    world: SiliconWorld3D,
+    state: AppState,
+    snap: PhysicsSnapshot,
+    riseTrails: { x0: number; y0: number; x1: number; y1: number; color: string; opacity: number }[] = []
+  ): void {
+    const dims = world.getDimensions();
+    this.svg.setAttribute('viewBox', `0 0 ${dims.width} ${dims.height}`);
+    this.svg.innerHTML = '';
+
+    const theme = getThemeTokens(state.lampOn);
+    const roles = getRoleColors(state.lampOn);
+    const inkColor = theme.inkCss;
+    const mutedColor = theme.mutedCss;
+
+    // Defs for crisp vector arrowheads (dual-background restrained mineral palette)
+    const defs = el('defs', {});
+    const addMarker = (id: string, color: string) => {
+      const m = el('marker', {
+        id,
+        viewBox: '0 0 10 10',
+        refX: 8,
+        refY: 5,
+        markerWidth: 6,
+        markerHeight: 6,
+        orient: 'auto-start-reverse',
+      });
+      m.appendChild(el('path', { d: 'M 0 1.5 L 9 5 L 0 8.5 z', fill: color }));
+      defs.appendChild(m);
+    };
+    addMarker('arrow-donor', roles.donor);
+    addMarker('arrow-electron', roles.electron);
+    addMarker('arrow-field', roles.field);
+    addMarker('arrow-ivory', inkColor);
+    this.svg.appendChild(defs);
+
+    const isLattice = state.zoomScale >= 1.35;
+    const isLaw = state.zoomScale < 0.24;
+    const t = state.emergenceT;
+
+    // Smooth zoom-out fade: vectors persist while wafer fades out, dissolving cleanly into the tactile equation
+    if (isLaw) {
+      this.svg.style.opacity = '0';
+      return;
+    }
+    this.svg.style.opacity = state.zoomScale >= 0.34 ? '1' : String(smoothstep(0.23, 0.34, state.zoomScale));
+
+    // 0. Stage I Macro 3D Band-Fork World-Projected Labels, Sub-levels, E-k Curvature & 3-part g(E)×f(E)=N_c
+    if (!isLattice && state.stage === 'lattice' && t >= 0.28) {
+      const anchors = world.getLatticeBandAnchors();
+      if (anchors) {
+        const sSingle = world.projectToScreen(anchors.singleLevel);
+        const sEc = world.projectToScreen(anchors.ecMid);
+        const sEv = world.projectToScreen(anchors.evMid);
+        const sGapTop = world.projectToScreen(anchors.gapTop);
+        const sGapBot = world.projectToScreen(anchors.gapBot);
+        const sRightEc = world.projectToScreen(anchors.rightEc);
+        const sRightEv = world.projectToScreen(anchors.rightEv);
+        const sRightMid = world.projectToScreen(anchors.rightMid);
+
+        if (sSingle.visible) {
+          this.svg.appendChild(
+            el('circle', {
+              cx: sSingle.x,
+              cy: sSingle.y,
+              r: 3.5,
+              fill: inkColor,
+              opacity: 0.9,
+            })
+          );
+          const lblIso = el('text', {
+            x: Math.max(20, sSingle.x - 10),
+            y: sSingle.y - 14,
+            fill: inkColor,
+            'font-size': 11,
+            'text-anchor': 'middle',
+          });
+          lblIso.textContent =
+            snap.atomSpacing > 1.45 ? '孤立原子：1 条分立能级' : '拉近轨道交叠 ➔ 1 裂成 N 条';
+          this.svg.appendChild(lblIso);
+        }
+
+        // Faint sub-level density lines inside valence & conduction bands
+        if (t >= 0.36 && sEc.visible && sEv.visible) {
+          const halfSpanX = Math.max(120, Math.abs(sRightEc.x - sEc.x) * 0.9);
+          for (const dy of [-2, -5, -8]) {
+            this.svg.appendChild(
+              el('line', {
+                x1: sEc.x - halfSpanX,
+                y1: sEc.y + dy,
+                x2: sEc.x + halfSpanX,
+                y2: sEc.y + dy,
+                stroke: roles.electron,
+                'stroke-width': 0.6,
+                opacity: 0.28,
+              })
+            );
+            this.svg.appendChild(
+              el('line', {
+                x1: sEv.x - halfSpanX,
+                y1: sEv.y - dy,
+                x2: sEv.x + halfSpanX,
+                y2: sEv.y - dy,
+                stroke: roles.hole,
+                'stroke-width': 0.6,
+                opacity: 0.34,
+              })
+            );
+          }
+
+          const lblEc = el('text', {
+            x: sEc.x,
+            y: sEc.y + 15,
+            fill: roles.electron,
+            'font-size': 11,
+            'font-weight': 600,
+            'text-anchor': 'middle',
+          });
+          lblEc.textContent = '导带 E_c（反键自由态）';
+          setSvgMathText(lblEc, lblEc.textContent);
+          const lblEv = el('text', {
+            x: sEv.x,
+            y: sEv.y - 7,
+            fill: roles.hole,
+            'font-size': 11,
+            'font-weight': 600,
+            'text-anchor': 'middle',
+          });
+          lblEv.textContent = '价带 E_v（共价满带 ±k 对称不导电）';
+          setSvgMathText(lblEv, lblEv.textContent);
+          this.svg.append(lblEc, lblEv);
+        }
+
+        // Compact E-k curvature / effective mass m* badge
+        if (t >= 0.42 && sEc.visible && sEv.visible) {
+          const midY = 0.5 * (sEc.y + sEv.y);
+          const ekLbl = el('text', {
+            x: sEc.x - 160,
+            y: midY - 6,
+            fill: mutedColor,
+            'font-size': 10,
+            'text-anchor': 'middle',
+          });
+          setSvgMathText(ekLbl, 'E-k 曲率 ➔ m^* = ħ^2/(d^2E/dk^2) · 缺1电子≡+q空穴');
+          this.svg.appendChild(ekLbl);
+        }
+
+        // E_g vertical double-headed span arrow between Ec and Ev (t >= 0.42)
+        if (t >= 0.42 && sGapTop.visible && sGapBot.visible && sGapBot.y - sGapTop.y > 14) {
+          this.svg.appendChild(
+            el('line', {
+              x1: sGapTop.x,
+              y1: sGapTop.y + 4,
+              x2: sGapBot.x,
+              y2: sGapBot.y - 4,
+              stroke: inkColor,
+              'stroke-width': 1.25,
+              'marker-start': 'url(#arrow-ivory)',
+              'marker-end': 'url(#arrow-ivory)',
+              opacity: 0.85,
+            })
+          );
+          const lblGap = el('text', {
+            x: sGapTop.x - 8,
+            y: sGapTop.y + (sGapBot.y - sGapTop.y) * 0.3,
+            fill: inkColor,
+            'font-size': 10.5,
+            'text-anchor': 'end',
+          });
+          setSvgMathText(lblGap, `禁带宽度 E_g ≈ ${snap.eq.Eg.toFixed(2)} eV`);
+          this.svg.appendChild(lblGap);
+        }
+
+        // 3-part g(E) x f(E) = occupied carrier packets docked right beside the 3D band ribbon (t >= 0.56)
+        if (t >= 0.56 && sEc.visible && sEv.visible && sRightEc.visible && sRightEv.visible) {
+          for (const offsetPx of [95, 132]) {
+            const jx = sEc.x + offsetPx;
+            this.svg.appendChild(
+              el('line', {
+                x1: jx,
+                y1: sEv.y - 4,
+                x2: jx,
+                y2: sEc.y + 5,
+                stroke: roles.electron,
+                'stroke-width': 1.25,
+                'stroke-dasharray': '4 3',
+                'marker-end': 'url(#arrow-electron)',
+                opacity: 0.8,
+              })
+            );
+          }
+
+          const fx0 = sRightEc.x + 14;
+          const availW = dims.width - fx0 - 18;
+          const fW = Math.min(116, Math.max(70, availW));
+          const topY = Math.min(sRightEc.y, sRightEv.y) - 24;
+          const botY = Math.max(sRightEc.y, sRightEv.y) + 24;
+          const midY = sRightMid.visible ? sRightMid.y : 0.5 * (topY + botY);
+          const ecPx = Math.min(sRightEc.y, sRightEv.y);
+          const evPx = Math.max(sRightEc.y, sRightEv.y);
+          const kBT_px = 11 + Math.max(0, (state.params.T - 150) * 0.055);
+
+          // Axis baseline
+          this.svg.appendChild(
+            el('line', {
+              x1: fx0,
+              y1: topY,
+              x2: fx0,
+              y2: botY,
+              stroke: mutedColor,
+              'stroke-width': 1,
+              opacity: 0.55,
+            })
+          );
+
+          let dDosC = '';
+          let dDosV = '';
+          let dFermi = '';
+          const steps = 32;
+          for (let k = 0; k <= steps; k++) {
+            const py = topY + (k / steps) * (botY - topY);
+            const f = 1 / (1 + Math.exp((midY - py) / kBT_px));
+            const pxF = fx0 + f * fW * 0.62;
+            dFermi += `${k === 0 ? 'M' : 'L'} ${pxF.toFixed(1)} ${py.toFixed(1)} `;
+
+            if (py <= ecPx) {
+              const gc = Math.sqrt(Math.max(0, (ecPx - py) / Math.max(12, ecPx - topY)));
+              const pxG = fx0 + gc * fW * 0.92;
+              dDosC += `${dDosC === '' ? 'M' : 'L'} ${pxG.toFixed(1)} ${py.toFixed(1)} `;
+            }
+            if (py >= evPx) {
+              const gv = Math.sqrt(Math.max(0, (py - evPx) / Math.max(12, botY - evPx)));
+              const pxG = fx0 + gv * fW * 0.85;
+              dDosV += `${dDosV === '' ? 'M' : 'L'} ${pxG.toFixed(1)} ${py.toFixed(1)} `;
+            }
+          }
+
+          // Bug A: Build dOccN strictly upward (ecPx -> topY) and dOccP strictly downward (evPx -> botY)
+          // so filled carrier-packet polygons never self-intersect.
+          const occSteps = 20;
+          let dOccN = `M ${fx0.toFixed(1)} ${ecPx.toFixed(1)} `;
+          const spanC = Math.max(2, ecPx - topY);
+          for (let m = 0; m <= occSteps; m++) {
+            const py = ecPx - (m / occSteps) * spanC;
+            const gc = Math.sqrt(Math.max(0, (ecPx - py) / Math.max(12, spanC)));
+            const occ = Math.min(1, gc * Math.exp(-(ecPx - py) / Math.max(7, kBT_px * 0.72)) * 2.1);
+            dOccN += `L ${(fx0 + occ * fW * 0.72).toFixed(1)} ${py.toFixed(1)} `;
+          }
+          dOccN += `L ${fx0.toFixed(1)} ${topY.toFixed(1)} Z`;
+
+          let dOccP = `M ${fx0.toFixed(1)} ${evPx.toFixed(1)} `;
+          const spanV = Math.max(2, botY - evPx);
+          for (let m = 0; m <= occSteps; m++) {
+            const py = evPx + (m / occSteps) * spanV;
+            const gv = Math.sqrt(Math.max(0, (py - evPx) / Math.max(12, spanV)));
+            const occ = Math.min(1, gv * Math.exp(-(py - evPx) / Math.max(7, kBT_px * 0.72)) * 2.1);
+            dOccP += `L ${(fx0 + occ * fW * 0.72).toFixed(1)} ${py.toFixed(1)} `;
+          }
+          dOccP += `L ${fx0.toFixed(1)} ${botY.toFixed(1)} Z`;
+
+          this.svg.appendChild(
+            el('path', { d: dOccN, fill: roles.electron, opacity: 0.42 })
+          );
+          this.svg.appendChild(
+            el('path', { d: dOccP, fill: roles.hole, opacity: 0.42 })
+          );
+          if (dDosC) {
+            this.svg.appendChild(
+              el('path', { d: dDosC, fill: 'none', stroke: roles.lattice, 'stroke-width': 1.25, 'stroke-dasharray': '3 2' })
+            );
+          }
+          if (dDosV) {
+            this.svg.appendChild(
+              el('path', { d: dDosV, fill: 'none', stroke: roles.lattice, 'stroke-width': 1.25, 'stroke-dasharray': '3 2' })
+            );
+          }
+          this.svg.appendChild(
+            el('path', { d: dFermi, fill: 'none', stroke: roles.donor, 'stroke-width': 1.8 })
+          );
+
+          const fLbl = el('text', {
+            x: fx0 + fW * 0.46,
+            y: topY - 10,
+            fill: roles.donor,
+            'font-size': 10,
+            'font-weight': 600,
+            'text-anchor': 'middle',
+          });
+          fLbl.textContent = '空座位 g(E) × 概率 f(E)';
+          const ncLbl = el('text', {
+            x: fx0 + fW * 0.48,
+            y: botY + 13,
+            fill: mutedColor,
+            'font-size': 9.5,
+            'text-anchor': 'middle',
+          });
+          setSvgMathText(ncLbl, '积分➔N_c, N_v；开方得 2k_B T');
+          this.svg.append(fLbl, ncLbl);
+        }
+      }
+    }
+
+    // 0b. Stage II Doping: Shallow stepping stones E_D (0.044 eV), E_A (0.045 eV), compensation & 3-regime badge
+    // Bug C: Project exact 3D band anchors from EmergingMath3D instead of hardcoded Y pixel offsets.
+    if (!isLattice && state.stage === 'doping' && t >= 0.28) {
+      const dop = world.getDopingBandAnchors();
+      if (dop) {
+        const sEcL = world.projectToScreen(dop.ecLeft);
+        const sEcR = world.projectToScreen(dop.ecRight);
+        const sEdL = world.projectToScreen([dop.ecLeft[0], dop.edY, 0.22]);
+        const sEdR = world.projectToScreen([dop.ecRight[0], dop.edY, 0.22]);
+        const sEaL = world.projectToScreen([dop.evLeft[0], dop.eaY, 0.22]);
+        const sEaR = world.projectToScreen([dop.evRight[0], dop.eaY, 0.22]);
+        if (sEcL.visible && sEcR.visible && sEdL.visible && sEdR.visible && sEaL.visible && sEaR.visible) {
+          const hasD = snap.eq.Nd > 0;
+          const hasA = snap.eq.Na > 0;
+          if (hasD) {
+            this.svg.appendChild(
+              el('line', {
+                x1: sEdL.x,
+                y1: sEdL.y,
+                x2: sEdR.x,
+                y2: sEdR.y,
+                stroke: roles.donor,
+                'stroke-width': 1.4,
+                'stroke-dasharray': '6 4',
+              })
+            );
+            const edLbl = el('text', { x: sEdL.x + 8, y: sEdL.y + 12, fill: roles.donor, 'font-size': 10.5, 'font-weight': 500 });
+            const ionD = ((snap.eq.NdIonized / Math.max(1, snap.eq.Nd)) * 100).toFixed(0);
+            setSvgMathText(edLbl, `施主跳板 E_D（距 E_c 仅 0.044 eV · 电离率 ${ionD}%）`);
+            this.svg.appendChild(edLbl);
+          }
+          if (hasA) {
+            this.svg.appendChild(
+              el('line', {
+                x1: sEaL.x,
+                y1: sEaL.y,
+                x2: sEaR.x,
+                y2: sEaR.y,
+                stroke: roles.acceptor,
+                'stroke-width': 1.4,
+                'stroke-dasharray': '6 4',
+              })
+            );
+            const eaLbl = el('text', { x: sEaL.x + 8, y: sEaL.y - 5, fill: roles.acceptor, 'font-size': 10.5, 'font-weight': 500 });
+            const ionA = ((snap.eq.NaIonized / Math.max(1, snap.eq.Na)) * 100).toFixed(0);
+            setSvgMathText(eaLbl, `受主台阶 E_A（距 E_v 仅 0.045 eV · 电离率 ${ionA}%）`);
+            this.svg.appendChild(eaLbl);
+          }
+          if (hasD && hasA) {
+            const midX = 0.5 * (sEdL.x + sEdR.x);
+            const midYEd = 0.5 * (sEdL.y + sEdR.y);
+            const midYEa = 0.5 * (sEaL.y + sEaR.y);
+            this.svg.appendChild(
+              el('line', {
+                x1: midX,
+                y1: midYEd + 4,
+                x2: midX,
+                y2: midYEa - 4,
+                stroke: roles.fermi,
+                'stroke-width': 1.4,
+                'stroke-dasharray': '3 3',
+                'marker-end': 'url(#arrow-ivory)',
+              })
+            );
+            const compLbl = el('text', { x: midX + 8, y: 0.5 * (midYEd + midYEa) - 7, fill: roles.fermi, 'font-size': 10.5, 'font-weight': 500 });
+            setSvgMathText(compLbl, '杂质补偿：E_D 电子落入 E_A 空位，净浓度 |N_D - N_A|');
+            this.svg.appendChild(compLbl);
+          }
+          const regText =
+            snap.eq.regime === 'freeze-out'
+              ? '当前温区：低温弱电离冻结区（浅能级电子未全跳起）'
+              : snap.eq.regime === 'intrinsic'
+                ? '当前温区：本征主导区（高温热断键 n_i 淹没掺杂）'
+                : '当前温区：室温强电离饱和区（芯片稳定工作区 n₀≈N_D）';
+          const regEl = el('text', {
+            x: 0.5 * (sEcL.x + sEcR.x),
+            y: Math.min(sEcL.y, sEcR.y) - 16,
+            fill: snap.eq.regime === 'extrinsic' ? roles.donor : roles.hole,
+            'font-size': 11,
+            'font-weight': 500,
+            'text-anchor': 'middle',
+          });
+          setSvgMathText(regEl, regText);
+          this.svg.appendChild(regEl);
+        }
+      }
+    }
+
+    // 0c. Stage III Drift: Opposing E & v_d vectors (fade in 0.08..0.22) + Live Phonon vs Impurity Scattering Bar (fade in 0.34..0.48)
+    if (!isLattice && state.stage === 'drift') {
+      const vecFade = smoothstep(0.08, 0.22, t);
+      const barFade = smoothstep(0.34, 0.48, t);
+      const sL = world.projectToScreen([-dims.halfX * 0.58, 0.2, 0.9]);
+      const sR = world.projectToScreen([dims.halfX * 0.58, 0.2, 0.9]);
+      const sTop = world.projectToScreen([0, dims.halfY + 1.25, 0.2]);
+      if (sL.visible && sR.visible && vecFade > 0.02) {
+        const yE = sL.y - 24;
+        const yV = sL.y + 18;
+        this.svg.appendChild(
+          el('line', {
+            x1: sL.x,
+            y1: yE,
+            x2: sR.x,
+            y2: yE,
+            stroke: roles.field,
+            'stroke-width': 2.2,
+            opacity: vecFade,
+            'marker-end': 'url(#arrow-field)',
+          })
+        );
+        const eLbl = el('text', { x: sL.x + 12, y: yE - 6, fill: roles.field, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'start', opacity: vecFade });
+        setSvgMathText(eLbl, `外加电场 ℰ = ${(snap.drift.Efield_Vcm / 1000).toFixed(2)} kV/cm →`);
+        this.svg.appendChild(eLbl);
+
+        this.svg.appendChild(
+          el('line', {
+            x1: sR.x,
+            y1: yV,
+            x2: sL.x,
+            y2: yV,
+            stroke: roles.electron,
+            'stroke-width': 2.2,
+            opacity: vecFade,
+            'marker-end': 'url(#arrow-electron)',
+          })
+        );
+        const vLbl = el('text', { x: sL.x + 12, y: yV + 15, fill: roles.electron, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'start', opacity: vecFade });
+        setSvgMathText(vLbl, `← 电子平均漂移速度 v_d = ${(snap.drift.vd_cms / 1e6).toFixed(2)}×10^6 cm/s${snap.drift.satRatio > 0.65 ? ' · 趋向速度饱和 v_{sat}' : ''}`);
+        this.svg.appendChild(vLbl);
+      }
+
+      if (sTop.visible && barFade > 0.02) {
+        const bw = 276;
+        const bx = sTop.x - bw * 0.5;
+        const by = Math.max(150, sTop.y - 10);
+        const pShare = Math.max(0.02, Math.min(0.98, snap.drift.phononShare));
+        this.svg.appendChild(el('rect', { x: bx, y: by, width: bw * pShare, height: 10, rx: 4, fill: roles.hole, opacity: 0.85 * barFade }));
+        this.svg.appendChild(el('rect', { x: bx + bw * pShare, y: by, width: bw * (1 - pShare), height: 10, rx: 4, fill: roles.donor, opacity: 0.85 * barFade }));
+        const barLbl = el('text', { x: sTop.x, y: by - 6, fill: inkColor, 'font-size': 10.5, 'font-weight': 600, 'text-anchor': 'middle', opacity: barFade });
+        setSvgMathText(barLbl, `声子散射 ${(pShare * 100).toFixed(0)}%  |  电离杂质散射 ${((1 - pShare) * 100).toFixed(0)}%  ➔  τ_m=${snap.drift.tauM_ps.toFixed(2)} ps · μ_n=${snap.drift.muEffN.toFixed(0)}`);
+        this.svg.appendChild(barLbl);
+      }
+    }
+
+    // 0d. Stage V Recombination: Mid-gap SRH deep-level stepping-stone trap E_t (strictly gated AFTER 3D bands emerge!)
+    if (!isLattice && state.stage === 'recombination' && t >= 0.56) {
+      const srhFade = smoothstep(0.56, 0.72, t);
+      const stack = world.getJunctionStackMeta(snap);
+      const sTop = world.projectToScreen([0, stack.bandTopY - 0.06, 0.2]);
+      const sBot = world.projectToScreen([0, stack.bandBotY + 0.06, 0.2]);
+      if (sTop.visible && sBot.visible) {
+        const midY = 0.5 * (sTop.y + sBot.y);
+        this.svg.appendChild(
+          el('line', {
+            x1: sTop.x - 100,
+            y1: midY,
+            x2: sTop.x + 100,
+            y2: midY,
+            stroke: roles.fermi,
+            'stroke-width': 1.4,
+            'stroke-dasharray': '5 3',
+            opacity: srhFade,
+          })
+        );
+        this.svg.appendChild(
+          el('line', { x1: sTop.x - 28, y1: sTop.y, x2: sTop.x - 14, y2: midY - 3, stroke: roles.electron, 'stroke-width': 1.2, opacity: srhFade, 'marker-end': 'url(#arrow-electron)' })
+        );
+        this.svg.appendChild(
+          el('line', { x1: sTop.x + 14, y1: midY + 3, x2: sTop.x + 28, y2: sBot.y, stroke: roles.hole, 'stroke-width': 1.2, opacity: srhFade, 'marker-end': 'url(#arrow-ivory)' })
+        );
+        const etLbl = el('text', { x: sTop.x + 106, y: midY + 4, fill: roles.fermi, 'font-size': 10, 'font-weight': 600, opacity: srhFade });
+        setSvgMathText(etLbl, '深能级复合中心 E_t（SRH 踏脚石 · 决定寿命 τ_n）');
+        this.svg.appendChild(etLbl);
+      }
+    }
+
+    // 1. Tangent slope triangle & Live Probe Crossing Tally + Sn/Jn vectors on 3D n(x) curve
+    if (!isLattice && (state.stage === 'transport' || state.stage === 'recombination') && t >= 0.12) {
+      const planeTop = world.projectToScreen([state.probeU * dims.halfX, dims.halfY * 0.35, 0.2]);
+      const planeBot = world.projectToScreen([state.probeU * dims.halfX, -dims.halfY * 0.25, 0.2]);
+
+      // Live Cross-Section Crossing Tally (seen right on the probe plane even before curves appear!)
+      if (state.stage === 'transport' && !state.params.equilibriumBalance && planeTop.visible && planeBot.visible) {
+        const stats = world.getCrossingStats();
+        const diff = stats.rightCount - stats.leftCount;
+        const tallyTxt = el('text', {
+          x: planeTop.x,
+          y: planeBot.y + 42,
+          fill: diff === 0 ? mutedColor : roles.donor,
+          'font-size': 11.5,
+          'font-weight': 600,
+          'text-anchor': 'middle',
+        });
+        tallyTxt.textContent =
+          diff === 0
+            ? `向右穿过 ${stats.rightCount} | 向左穿过 ${stats.leftCount} ➔ 净平衡 0`
+            : `向右穿过 ${stats.rightCount} | 向左穿过 ${stats.leftCount} ➔ 净${diff > 0 ? '向右' : '向左'} ${diff > 0 ? `+${diff}` : diff}`;
+        this.svg.appendChild(tallyTxt);
+      }
+    }
+
+    if (!isLattice && (state.stage === 'transport' || state.stage === 'recombination') && t >= 0.48) {
+      const du = 0.08;
+      const uL = Math.max(-0.92, state.probeU - du);
+      const uR = Math.min(0.92, state.probeU + du);
+      const pL = world.projectToScreen(world.getConcCurveWorldPos(uL));
+      const pM = world.projectToScreen(world.getConcCurveWorldPos(state.probeU));
+      const pR = world.projectToScreen(world.getConcCurveWorldPos(uR));
+
+      if (pL.visible && pM.visible && pR.visible) {
+        // Tangent line segment
+        const dxScreen = pR.x - pL.x;
+        const dyScreen = pR.y - pL.y;
+        const extend = 1.65;
+        this.svg.appendChild(
+          el('line', {
+            x1: pM.x - dxScreen * 0.5 * extend,
+            y1: pM.y - dyScreen * 0.5 * extend,
+            x2: pM.x + dxScreen * 0.5 * extend,
+            y2: pM.y + dyScreen * 0.5 * extend,
+            stroke: inkColor,
+            'stroke-width': state.highlightedTarget === 'tangent-slope' ? 2.4 : 1.6,
+          })
+        );
+
+        // Right triangle Δx, Δn
+        const triX1 = pM.x - 28;
+        const triY1 = pM.y - (dyScreen / Math.max(1, dxScreen)) * 28;
+        const triX2 = pM.x + 28;
+        const triY2 = pM.y + (dyScreen / Math.max(1, dxScreen)) * 28;
+        this.svg.appendChild(
+          el('polyline', {
+            points: `${triX1},${triY1} ${triX2},${triY1} ${triX2},${triY2}`,
+            fill: state.lampOn ? 'rgba(158, 110, 36, 0.12)' : 'rgba(200, 155, 84, 0.12)',
+            stroke: inkColor,
+            'stroke-width': 1.15,
+            'stroke-dasharray': '3 2',
+            opacity: 0.72,
+          })
+        );
+
+        const lblDx = el('text', {
+          x: (triX1 + triX2) * 0.5,
+          y: triY1 - 6,
+          fill: mutedColor,
+          'font-size': 11,
+          'text-anchor': 'middle',
+        });
+        lblDx.textContent = 'Δx';
+        const lblDn = el('text', {
+          x: triX2 + 12,
+          y: (triY1 + triY2) * 0.5 + 14,
+          fill: roles.electron,
+          'font-size': 11,
+          'font-weight': 600,
+          'paint-order': 'stroke',
+          stroke: state.lampOn ? 'rgba(237, 232, 223, 0.92)' : 'rgba(18, 19, 22, 0.82)',
+          'stroke-width': 3.5,
+        });
+        lblDn.textContent = 'Δn';
+        this.svg.append(lblDx, lblDn);
+
+        // Cross-section diffusion flux vector S_n & current vector J_n,diff (or Einstein balance opposition)
+        const planeTop = world.projectToScreen([state.probeU * dims.halfX, dims.halfY * 0.35, 0.2]);
+        const planeBot = world.projectToScreen([state.probeU * dims.halfX, -dims.halfY * 0.25, 0.2]);
+        const activeDiveSym = state.diveStack.length > 0 ? state.diveStack[state.diveStack.length - 1].symbolId : null;
+        const focusSn = activeDiveSym === 'Sn' || state.highlightedTarget === 'sym:Sn';
+        const focusDn = activeDiveSym === 'Dn' || state.highlightedTarget === 'sym:Dn';
+
+        if ((focusSn || focusDn) && planeTop.visible && planeBot.visible) {
+          // Draw cross-section gate plane + particle crossing ticks for Sn / thermal step halo for Dn
+          this.svg.appendChild(
+            el('line', {
+              x1: planeTop.x,
+              y1: planeTop.y - 26,
+              x2: planeTop.x,
+              y2: planeBot.y + 26,
+              stroke: focusSn ? roles.donor : roles.electron,
+              'stroke-width': 2.0,
+              'stroke-dasharray': '5 3',
+            })
+          );
+          if (focusDn) {
+            const cx = planeTop.x;
+            const cy = (planeTop.y + planeBot.y) * 0.5;
+            this.svg.appendChild(
+              el('circle', {
+                cx,
+                cy,
+                r: 22 + Math.min(24, (state.params.T - 200) * 0.08),
+                fill: state.lampOn ? 'rgba(158, 110, 36, 0.08)' : 'rgba(200, 155, 84, 0.08)',
+                stroke: roles.electron,
+                'stroke-width': 1.4,
+                'stroke-dasharray': '3 3',
+              })
+            );
+          }
+        }
+
+        if (state.stage === 'transport' && state.params.equilibriumBalance && planeTop.visible && planeBot.visible) {
+          const len = 54;
+          // Opposing drift vs diffusion currents cancelling to zero
+          this.svg.appendChild(
+            el('line', {
+              x1: planeTop.x,
+              y1: planeTop.y,
+              x2: planeTop.x - len,
+              y2: planeTop.y,
+              stroke: roles.field,
+              'stroke-width': 2.4,
+              'marker-end': 'url(#arrow-field)',
+            })
+          );
+          const drTxt = el('text', {
+            x: planeTop.x - len - 8,
+            y: planeTop.y + 4,
+            fill: roles.field,
+            'font-size': 11,
+            'text-anchor': 'end',
+          });
+          drTxt.textContent = '漂移电流 qn₀μₙE';
+          this.svg.appendChild(
+            el('line', {
+              x1: planeTop.x,
+              y1: planeTop.y + 24,
+              x2: planeTop.x + len,
+              y2: planeTop.y + 24,
+              stroke: roles.electron,
+              'stroke-width': 2.4,
+              'marker-end': 'url(#arrow-electron)',
+            })
+          );
+          const dfTxt = el('text', {
+            x: planeTop.x + len + 8,
+            y: planeTop.y + 28,
+            fill: roles.electron,
+            'font-size': 11,
+            'text-anchor': 'start',
+          });
+          dfTxt.textContent = '扩散电流 qDₙ dn₀/dx';
+          const netTxt = el('text', {
+            x: planeTop.x,
+            y: planeBot.y + 18,
+            fill: inkColor,
+            'font-size': 11.5,
+            'font-weight': 600,
+            'text-anchor': 'middle',
+          });
+          netTxt.textContent = '平衡对消 = 0 ⇒ Dₙ=(k_BT/q)μₙ';
+          this.svg.append(drTxt, dfTxt, netTxt);
+        } else if (Math.abs(snap.probe.dnDx) > 1e10 && planeTop.visible && planeBot.visible) {
+          const snDir = snap.probe.Sn >= 0 ? 1 : -1;
+          const jnDir = snap.probe.JnDiff >= 0 ? 1 : -1;
+          const len = 58;
+
+          this.svg.appendChild(
+            el('line', {
+              x1: planeTop.x,
+              y1: planeTop.y,
+              x2: planeTop.x + snDir * len,
+              y2: planeTop.y,
+              stroke: roles.donor,
+              'stroke-width': 2.4,
+              'marker-end': 'url(#arrow-donor)',
+            })
+          );
+          const snTxt = el('text', {
+            x: planeTop.x + snDir * (len + 8),
+            y: planeTop.y + 4,
+            fill: roles.donor,
+            'font-size': 11.5,
+            'font-weight': 600,
+            'text-anchor': snDir > 0 ? 'start' : 'end',
+            'paint-order': 'stroke',
+            stroke: state.lampOn ? 'rgba(237, 232, 223, 0.92)' : 'rgba(18, 19, 22, 0.82)',
+            'stroke-width': 3.5,
+          });
+          snTxt.textContent = 'Sₙ 粒子流';
+          this.svg.appendChild(snTxt);
+
+          if (t >= 0.65) {
+            this.svg.appendChild(
+              el('line', {
+                x1: planeBot.x,
+                y1: planeBot.y,
+                x2: planeBot.x + jnDir * len,
+                y2: planeBot.y,
+                stroke: roles.electron,
+                'stroke-width': 2.6,
+                'marker-end': 'url(#arrow-electron)',
+              })
+            );
+            const jnTxt = el('text', {
+              x: planeBot.x + jnDir * (len + 8),
+              y: planeBot.y + 4,
+              fill: roles.electron,
+              'font-size': 11.5,
+              'font-weight': 600,
+              'text-anchor': jnDir > 0 ? 'start' : 'end',
+              'paint-order': 'stroke',
+              stroke: state.lampOn ? 'rgba(237, 232, 223, 0.92)' : 'rgba(18, 19, 22, 0.82)',
+              'stroke-width': 3.5,
+            });
+            jnTxt.textContent = 'Jₙ=(-q)Sₙ 电流';
+            this.svg.appendChild(jnTxt);
+          }
+        }
+      }
+    }
+
+    // 2. MOSFET Trapezoidal Charge Overlay right over the 3D inversion channel
+    if (!isLattice && state.stage === 'mosfet' && snap.mosfet && snap.mosfet.Vgs > snap.mosfet.Vt && t >= 0.4) {
+      const mf = snap.mosfet;
+      const srcTop = world.projectToScreen([-dims.halfX * 0.62, dims.halfY - 0.02, dims.halfZ * 0.95]);
+      const drnTop = world.projectToScreen([dims.halfX * 0.62, dims.halfY - 0.02, dims.halfZ * 0.95]);
+      const hSrc = 8 + mf.qnSheetNorm[0] * 34;
+      const hDrn = 3 + mf.qnSheetNorm[mf.qnSheetNorm.length - 1] * 34;
+      if (srcTop.visible && drnTop.visible) {
+        this.svg.appendChild(
+          el('polygon', {
+            points: `${srcTop.x},${srcTop.y} ${drnTop.x},${drnTop.y} ${drnTop.x},${drnTop.y + hDrn} ${srcTop.x},${srcTop.y + hSrc}`,
+            fill: state.lampOn ? 'rgba(158, 110, 36, 0.12)' : 'rgba(200, 155, 84, 0.12)',
+            stroke: roles.electron,
+            'stroke-width': 1.4,
+            'stroke-dasharray': '4 3',
+          })
+        );
+      }
+    }
+
+    // 3. BJT Base Minority Slope Triangle right above the P-base
+    if (!isLattice && state.stage === 'bjt' && snap.bjt && t >= 0.35 && (snap.contact.collectorGapNorm ?? 0) <= 0.05) {
+      const rightEdgeU = -0.22 + 0.22 + Math.min(0.48, snap.bjt.Wb_um * 0.032);
+      const pBE = world.projectToScreen([-0.22 * dims.halfX, dims.halfY + 0.18, 0.2]);
+      const pBC = world.projectToScreen([rightEdgeU * dims.halfX, dims.halfY + 0.18, 0.2]);
+      const sag = Math.min(28, (snap.bjt.Wb_um / Math.max(1, snap.bjt.Ln_um)) * 32);
+      if (pBE.visible && pBC.visible) {
+        const peakY = pBE.y - 44;
+        const midX = (pBE.x + pBC.x) * 0.5;
+        const midY = (peakY + pBC.y) * 0.5 + sag;
+        this.svg.appendChild(
+          el('path', {
+            d: `M ${pBE.x} ${pBE.y} L ${pBE.x} ${peakY} Q ${midX} ${midY} ${pBC.x} ${pBC.y} Z`,
+            fill: state.lampOn ? 'rgba(158, 110, 36, 0.14)' : 'rgba(200, 155, 84, 0.14)',
+            stroke: roles.electron,
+            'stroke-width': 1.6,
+          })
+        );
+      }
+    }
+
+    // 3.5 Vertical X-Axis Alignment Guides + Tier Labels for Stacked Junction Diagrams (pn, bjt, ms, mos)
+    const stackMeta = world.getJunctionStackMeta(snap);
+    if (!isLattice && stackMeta.isStacked && t >= 0.24) {
+      const guideFade = smoothstep(0.24, 0.44, t);
+      for (const gx of stackMeta.guideXs) {
+        const pBot = world.projectToScreen([gx, stackMeta.deviceTopY, 0.20]);
+        const pTop = world.projectToScreen([gx, stackMeta.eTopY, 0.20]);
+        if (pBot.visible && pTop.visible) {
+          this.svg.appendChild(
+            el('line', {
+              x1: pBot.x,
+              y1: pBot.y,
+              x2: pTop.x,
+              y2: pTop.y,
+              stroke: mutedColor,
+              'stroke-width': 1,
+              'stroke-dasharray': '3 4',
+              opacity: 0.34 * guideFade,
+            })
+          );
+        }
+      }
+
+      const anchors = world.getPoissonCalloutWorldAnchors();
+      const candidates: { pt: [number, number, number] | null; text: string; color: string; dy: number; op: number }[] = [];
+      if (t >= 0.14) candidates.push({ pt: anchors.rho, text: '空间电荷 ρ(x) 与电场 ℰ(x)', color: roles.field, dy: -6, op: smoothstep(0.14, 0.32, t) });
+      if (t >= 0.48) candidates.push({ pt: anchors.psi, text: '静电势 ψ(x)', color: roles.fermi, dy: 0, op: smoothstep(0.48, 0.64, t) });
+      if (t >= 0.66 || state.stage === 'bjt') candidates.push({ pt: anchors.ec, text: '能带 E_c(x) / E_v(x)', color: roles.electron, dy: 0, op: state.stage === 'bjt' ? 1 : smoothstep(0.66, 0.84, t) });
+
+      for (const c of candidates) {
+        if (!c.pt || c.op < 0.02) continue;
+        const scr = world.projectToScreen(c.pt);
+        if (!scr.visible) continue;
+        const lbl = el('text', {
+          x: Math.min(dims.width - 170, scr.x + 12),
+          y: Math.max(88, scr.y + c.dy),
+          fill: c.color,
+          'font-size': 10.5,
+          'font-weight': 500,
+          opacity: c.op,
+        });
+        setSvgMathText(lbl, c.text);
+        this.svg.appendChild(lbl);
+      }
+    }
+
+    // 4. Pictographic rise-trails (oracle-bone -> sky symbol) during emergence
+    for (const tr of riseTrails) {
+      const roleCol = roles[tr.color as keyof typeof roles] ?? inkColor;
+      this.svg.appendChild(
+        el('line', {
+          x1: tr.x0,
+          y1: tr.y0,
+          x2: tr.x1,
+          y2: tr.y1,
+          stroke: roleCol,
+          'stroke-width': 1.1,
+          'stroke-dasharray': '2 5',
+          opacity: tr.opacity,
+        })
+      );
+    }
+
+    // 5. Luminous Bezier Tether connecting hovered or active dived symbol to 3D crystal origin
+    const activeSymId =
+      state.diveStack.length > 0
+        ? state.diveStack[state.diveStack.length - 1].symbolId
+        : null;
+    const targetFromHover = state.highlightedTarget;
+    if (activeSymId) {
+      this.drawSymbolTether(world, snap, dims, activeSymId, state.lampOn);
+    } else if (targetFromHover && targetFromHover.startsWith('sym:')) {
+      this.drawSymbolTether(world, snap, dims, targetFromHover.slice(4), state.lampOn);
+    }
+  }
+
+  private drawSymbolTether(
+    world: SiliconWorld3D,
+    snap: PhysicsSnapshot,
+    dims: { halfX: number; halfY: number },
+    symbolId: string,
+    lampOn: boolean
+  ): void {
+    const node = getSymbolNode(symbolId);
+    const symPos = this.symbolAnchorProvider(symbolId);
+    const worldPt = node.anchorWorldPos(snap, dims.halfX, dims.halfY);
+    const scrPt = world.projectToScreen(worldPt);
+    if (!symPos || !scrPt.visible) return;
+
+    const color = getRoleColors(lampOn)[node.role];
+    const cy1 = symPos.y + 42;
+    const cy2 = scrPt.y - 42;
+    this.svg.appendChild(
+      el('path', {
+        d: `M ${symPos.x} ${symPos.y + 12} C ${symPos.x} ${cy1}, ${scrPt.x} ${cy2}, ${scrPt.x} ${scrPt.y}`,
+        fill: 'none',
+        stroke: color,
+        'stroke-width': 1.8,
+        'stroke-dasharray': '5 4',
+        opacity: 0.9,
+      })
+    );
+    this.svg.appendChild(
+      el('circle', {
+        cx: scrPt.x,
+        cy: scrPt.y,
+        r: 6,
+        fill: 'none',
+        stroke: color,
+        'stroke-width': 2,
+      })
+    );
+  }
+}

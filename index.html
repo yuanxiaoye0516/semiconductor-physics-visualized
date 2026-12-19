@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='12' fill='%23121316' stroke='%23c2b295' stroke-width='2.4'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23c89b54'/%3E%3C/svg%3E"
+    />
+    <meta name="description" content="知识显化·半导体物理 —— 跨尺度交互式半导体物理认知显化三维世界：从硅晶格、载流子统计与漂移扩散，到泊松方程、PN结、BJT、金半接触、JFET、MESFET、MOS、MOSFET与太阳电池的连续演化与亲手公式推导。" />
+    <title>知识显化·半导体物理</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- Unified Fullscreen Canvas -->
+      <div id="world-stage" class="world-stage">
+        <div id="viewport-3d" class="viewport-3d"></div>
+        <svg id="world-svg" class="world-svg"></svg>
+        <div id="law-continuum" class="law-continuum hidden"></div>
+        <div id="world-symbols" class="world-symbols"></div>
+        <div id="diegetic-handles" class="diegetic-handles"></div>
+
+        <!-- Floating Trace Ghost (bottom-right) -->
+        <div id="trace-ghost-wrap" class="trace-ghost-wrap">
+          <canvas id="canvas-trace-ghost"></canvas>
+          <button id="btn-toggle-ghost" type="button" class="ghost-toggle" title="收起/展开实时轨迹浮影">曲线</button>
+        </div>
+
+        <!-- Top-Left Minimal Anchor & In-Situ Dive Breadcrumbs -->
+        <div class="hud-top-left">
+          <button
+            id="btn-ouroboros"
+            type="button"
+            class="ouro-pill"
+            title="拉远进入法则环，统一俯瞰十三幕演化与亲手公式推导（定量解析 / 对数缩放 / 示意动画）"
+          >
+            <span class="ouro-glyph">◎</span>
+            <span id="active-stage-badge">④ 随机碰撞如何变成扩散</span>
+          </button>
+          <div id="stage-bridge-whisper" class="stage-bridge-whisper"></div>
+          <div id="dive-breadcrumbs" class="dive-breadcrumbs hidden"></div>
+        </div>
+
+        <!-- Top-Right Quiet Monochrome Capsule & Hairline Mutations -->
+        <div class="hud-top-right">
+          <div class="scale-capsule" role="group" aria-label="尺度与观察模式">
+            <button id="btn-endoscope" type="button" class="cap-btn" title="推进晶体内部观察金刚石原子晶格">晶格</button>
+            <span class="cap-sep"></span>
+            <button id="btn-macro-scale" type="button" class="cap-btn active" title="回到宏观晶体与能带现场">晶体</button>
+            <span class="cap-sep"></span>
+            <button id="btn-law-layer" type="button" class="cap-btn" title="拉远进入衔尾蛇法则环：亲手推导并调用定理">法则环</button>
+            <span class="cap-sep"></span>
+            <button id="btn-lamp" type="button" class="cap-btn" title="开关光照激发：切换明亮白光背景并真实产生光生载流子">☾ 无光照</button>
+            <span class="cap-sep"></span>
+            <details id="cut-drawer" class="cut-drawer">
+              <summary class="cap-btn" title="展开剖切深度与探针位置">剖面</summary>
+              <div class="cut-popover">
+                <label class="micro-slider" title="3D 剖切面深度">
+                  <span>剖切</span>
+                  <input id="slider-zcut" type="range" min="0" max="1" step="0.02" value="0" />
+                </label>
+                <label class="micro-slider" title="移动空间探针 x₀">
+                  <span>探针 x₀</span>
+                  <input id="slider-probe" type="range" min="-0.95" max="0.95" step="0.01" value="-0.18" />
+                </label>
+                <span id="probe-readout" class="probe-readout"></span>
+              </div>
+            </details>
+          </div>
+          <div id="mutation-actions" class="mutation-actions"></div>
+        </div>
+
+        <!-- Bottom-Center Borderless Floating Emergence Timeline -->
+        <div id="emergence-bar" class="emergence-bar">
+          <div id="emergence-narrative" class="emergence-narrative"></div>
+          <div class="emergence-controls">
+            <button id="btn-play" type="button" class="tl-btn" title="播放/暂停 (Space)">▶ 显化</button>
+            <button id="btn-reverse" type="button" class="tl-btn" title="倒放推演">◀ 倒放</button>
+            <div class="timeline-track-wrap">
+              <input id="slider-emergence" type="range" min="0" max="1" step="0.005" value="0.42" aria-label="认知显化时间轴" />
+              <div id="milestone-dots" class="milestone-dots"></div>
+            </div>
+            <button id="btn-contact-anim" type="button" class="tl-btn contact-btn hidden">▶ 推拢接触</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Legacy Ouroboros Modal (kept hidden as keyboard-free fallback only) -->
+      <div id="ouroboros-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="衔尾蛇演化星图">
+        <div class="modal-card">
+          <div class="modal-head">
+            <div>
+              <h2>知识显化·半导体物理 · 演化星图</h2>
+              <p>所有器件均由同一块硅晶体生长演化而来——点击任意节点即刻切入该物理现场</p>
+            </div>
+            <button id="btn-close-ouroboros" type="button" class="close-btn">关闭</button>
+          </div>
+          <div id="ouroboros-svg-host" class="ouroboros-svg-host"></div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

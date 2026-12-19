@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.vite/
+.verify-artifacts/
+*.pdf
+*.zip
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
+scripts/ocr_textbook_study.py
+usage_guide.md
+试标提交包_*/
