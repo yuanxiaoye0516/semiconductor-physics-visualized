@@ -84,6 +84,12 @@ export class LawContinuumLayer {
   private gestureRefreshTimer: number | null = null;
   private wheelCooldownTs = 0;
 
+  private activeAnimations: Animation[] = [];
+  private fontsReady = false;
+  private prevEquationClone: HTMLElement | null = null;
+  private prevEquationLatexKeys = new Set<string>();
+  private lastEquationHost: HTMLElement | null = null;
+
   private ringSvg: SVGSVGElement | null = null;
   private gestureSvg: SVGSVGElement | null = null;
   private stageEl: HTMLElement | null = null;
@@ -95,6 +101,13 @@ export class LawContinuumLayer {
   constructor(root: HTMLElement, callbacks: LawContinuumCallbacks) {
     this.root = root;
     this.callbacks = callbacks;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        this.fontsReady = true;
+      });
+    } else {
+      this.fontsReady = true;
+    }
 
     this.root.addEventListener('selectstart', (e) => e.preventDefault());
     this.root.addEventListener('dragstart', (e) => e.preventDefault());
@@ -123,43 +136,98 @@ export class LawContinuumLayer {
     return track.steps[Math.min(this.activeStepIdx, track.steps.length - 1)];
   }
 
+  public cancelInFlightAnimations(): void {
+    for (const anim of this.activeAnimations) {
+      try {
+        anim.cancel();
+      } catch {
+        // ignore already finished animations
+      }
+    }
+    this.activeAnimations = [];
+  }
+
+  public getActiveTrackAndStep(): { trackIndex: number; stepIndex: number } {
+    return { trackIndex: this.activeTrackIdx, stepIndex: this.activeStepIdx };
+  }
+
   private captureRects(): Map<string, DOMRect> {
     const map = new Map<string, DOMRect>();
     this.root.querySelectorAll<HTMLElement>('[data-token-id]').forEach((el) => {
-      const id = el.dataset.tokenId;
-      if (id) map.set(id, el.getBoundingClientRect());
+      const key = el.dataset.semanticKey || el.dataset.symbolId || el.dataset.tokenId;
+      if (key && !map.has(key)) map.set(key, el.getBoundingClientRect());
     });
     return map;
   }
 
-  private runFlipFrom(prevRects: Map<string, DOMRect>): void {
-    this.root.querySelectorAll<HTMLElement>('[data-token-id]').forEach((el) => {
-      const id = el.dataset.tokenId;
-      if (!id) return;
-      const oldR = prevRects.get(id);
+  private capturePrevEquationSnapshot(): void {
+    const eqEl = this.root.querySelector('.tactile-equation') as HTMLElement | null;
+    if (eqEl) {
+      const clone = eqEl.cloneNode(true) as HTMLElement;
+      clone.className = 'tactile-prev-thumb';
+      this.prevEquationClone = clone;
+      const keys = new Set<string>();
+      eqEl.querySelectorAll<HTMLElement>('[data-token-id]').forEach((el) => {
+        const key = el.dataset.semanticKey || el.dataset.symbolId;
+        if (key) keys.add(key);
+      });
+      this.prevEquationLatexKeys = keys;
+    } else {
+      this.prevEquationClone = null;
+      this.prevEquationLatexKeys = new Set();
+    }
+  }
+
+  private runFlipFrom(prevRects: Map<string, DOMRect>, reducedMotion = false): void {
+    this.cancelInFlightAnimations();
+    if (reducedMotion || !this.fontsReady) return;
+
+    // Detect if incoming & outgoing share ANY semantic physical term
+    let sharedCount = 0;
+    const incomingEls = Array.from(this.root.querySelectorAll<HTMLElement>('[data-token-id]'));
+    for (const el of incomingEls) {
+      const key = el.dataset.semanticKey || el.dataset.symbolId || el.dataset.tokenId;
+      if (key && prevRects.has(key)) sharedCount++;
+    }
+
+    // Offscreen-friendly pure translate3d FLIP (0.2s pre-highlight + 0.55s glide + 0.25s settle, ZERO glyph distortion!)
+    for (const el of incomingEls) {
+      const key = el.dataset.semanticKey || el.dataset.symbolId || el.dataset.tokenId;
+      if (!key) continue;
+      const oldR = prevRects.get(key);
       if (oldR) {
         const newR = el.getBoundingClientRect();
         const dx = oldR.left + oldR.width * 0.5 - (newR.left + newR.width * 0.5);
         const dy = oldR.top + oldR.height * 0.5 - (newR.top + newR.height * 0.5);
         if (Math.hypot(dx, dy) > 1.5) {
-          el.animate(
+          const anim = el.animate(
             [
-              { transform: `translate(${dx}px, ${dy}px)` },
-              { transform: 'translate(0px, 0px)' },
+              { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`, offset: 0 },
+              { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`, opacity: 1, offset: 0.2 },
+              { transform: 'translate3d(0px, 0px, 0)', offset: 0.75 },
+              { transform: 'translate3d(0px, 0px, 0)', offset: 1 },
             ],
-            { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+            { duration: 1000, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
           );
+          this.activeAnimations.push(anim);
         }
-      } else if (el.classList.contains('tactile-underbrace')) {
-        el.animate(
+      } else {
+        const anim = el.animate(
           [
-            { opacity: 0, transform: 'scale(0.86)' },
-            { opacity: 1, transform: 'scale(1)' },
+            { opacity: 0, transform: 'translate3d(0px, 12px, 0)', offset: 0 },
+            { opacity: 0, transform: 'translate3d(0px, 12px, 0)', offset: 0.22 },
+            { opacity: 1, transform: 'translate3d(0px, 0px, 0)', offset: 1 },
           ],
-          { duration: 340, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+          { duration: 760, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
         );
+        this.activeAnimations.push(anim);
       }
-    });
+    }
+
+    // If two consecutive equations share zero semantic tokens, keep compact previous equation thumbnail visible!
+    if (sharedCount === 0 && this.prevEquationClone && this.lastEquationHost?.parentElement) {
+      this.prevEquationClone.style.opacity = '0.68';
+    }
   }
 
   private animateGlideThenAdvance(
@@ -218,10 +286,11 @@ export class LawContinuumLayer {
     const track = spec.tracks[Math.min(this.activeTrackIdx, spec.tracks.length - 1)];
     if (this.activeStepIdx < track.steps.length - 1) {
       const prevRects = this.captureRects();
+      this.capturePrevEquationSnapshot();
       this.sideExpanded.clear();
       this.activeStepIdx++;
       this.mountUI(state, snap, width, height);
-      this.runFlipFrom(prevRects);
+      this.runFlipFrom(prevRects, Boolean(state.reducedMotion));
     }
   }
 
@@ -614,6 +683,7 @@ export class LawContinuumLayer {
       btn.className = 'tactile-token';
       btn.dataset.tokenId = node.id;
       if (node.symbolId) btn.dataset.symbolId = node.symbolId;
+      if (node.semanticKey) btn.dataset.semanticKey = node.semanticKey;
       if (node.role) {
         btn.style.color = roles[node.role];
       }
@@ -1038,29 +1108,40 @@ export class LawContinuumLayer {
   }
 
   private mountUI(state: AppState, snap: PhysicsSnapshot, width: number, height: number): void {
-    this.root.innerHTML = '';
     this.lastMountKey = `${state.stage}:${this.activeTrackIdx}:${this.activeStepIdx}:${state.lampOn ? 'L' : 'D'}:${width}x${height}`;
 
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('class', 'ouro-ring-svg');
-    this.ringSvg = svg;
-    this.root.appendChild(svg);
+    // Persistent shell: never wipe `this.root.innerHTML = ''` on step changes (zero blank-screen flicker!)
+    if (!this.ringSvg || !this.ringSvg.isConnected) {
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('class', 'ouro-ring-svg');
+      this.ringSvg = svg;
+      this.root.appendChild(svg);
+    }
     this.renderRingSvg(state, width, height);
 
-    const gSvg = document.createElementNS(SVG_NS, 'svg');
-    gSvg.setAttribute('class', 'tactile-gesture-svg');
-    this.gestureSvg = gSvg;
-    this.root.appendChild(gSvg);
+    if (!this.gestureSvg || !this.gestureSvg.isConnected) {
+      const gSvg = document.createElementNS(SVG_NS, 'svg');
+      gSvg.setAttribute('class', 'tactile-gesture-svg');
+      this.gestureSvg = gSvg;
+      this.root.appendChild(gSvg);
+    }
+
+    if (!this.stageEl || !this.stageEl.isConnected) {
+      const st = document.createElement('div');
+      st.className = 'tactile-stage';
+      this.stageEl = st;
+      this.root.appendChild(st);
+    }
+    const stageEl = this.stageEl;
+    stageEl.dataset.stageId = state.stage;
+    stageEl.dataset.stepIdx = String(this.activeStepIdx);
 
     const spec = getTactileSpec(state.stage);
     const track = spec.tracks[Math.min(this.activeTrackIdx, spec.tracks.length - 1)];
     const step = track.steps[Math.min(this.activeStepIdx, track.steps.length - 1)];
 
     // Center Cardless Tactile Stage (no verbose "drag..." prompt text — flowing SVG gestures guide the eye!)
-    const stageEl = document.createElement('div');
-    stageEl.className = 'tactile-stage';
-    stageEl.dataset.stageId = state.stage;
-    stageEl.dataset.stepIdx = String(this.activeStepIdx);
+    const nextNodes: Node[] = [];
 
     const metaTop = document.createElement('div');
     metaTop.className = 'tactile-meta-top';
@@ -1087,9 +1168,16 @@ export class LawContinuumLayer {
 
     const eqEl = document.createElement('div');
     eqEl.className = 'tactile-equation';
+    let hasSharedKey = false;
     for (const node of step.tokens) {
+      const k = node.kind === 'sym' ? node.semanticKey || node.symbolId : node.symbolId;
+      if (k && this.prevEquationLatexKeys.has(k)) hasSharedKey = true;
       eqEl.appendChild(this.buildNodeEl(node, step, state, snap, width, height));
     }
+    this.lastEquationHost = eqEl;
+
+    // Non-destructive thumbnail of previous equation when equations share no semantic terms or reducedMotion is on
+    const showThumb = this.prevEquationClone && (!hasSharedKey || state.reducedMotion);
 
     // Explicit interactive pill for new algebraic step operations (eliminate / boundary / approx / integrate / convert)
     if (
@@ -1232,19 +1320,76 @@ export class LawContinuumLayer {
     controls.append(stepRow, cond);
     if (step.liveReadout) controls.appendChild(live);
 
-    stageEl.append(metaTop, eqEl, whisper, controls);
-    this.root.appendChild(stageEl);
-    this.stageEl = stageEl;
+    // Dynamic visual ruler-subtraction diagram for Stage ⑧ MS Contact (mrs-1 / mrs-2)
+    let msRulerViz: SVGSVGElement | null = null;
+    if (state.stage === 'ms' && (step.id === 'mrs-1' || step.id === 'mrs-2') && snap.ms) {
+      const roles = getRoleColors(state.lampOn);
+      const theme = getThemeTokens(state.lampOn);
+      const pb = Math.max(0.05, snap.ms.phiBn);
+      const vn = Math.max(0, Math.min(pb, snap.ms.Vn));
+      const vbi = Math.max(0, pb - vn);
+      const vizW = 460;
+      const vizH = 86;
+      const x0 = 40;
+      const barW = 380;
+      const scale = barW / Math.max(0.2, pb);
+      const vnW = vn * scale;
+      const vbiW = vbi * scale;
 
+      const sSvg = svgEl('svg', {
+        class: 'ms-ruler-sub-svg',
+        viewBox: `0 0 ${vizW} ${vizH}`,
+        width: vizW,
+        height: vizH,
+      }) as SVGSVGElement;
+      // Full interface barrier ruler q*phi_Bn
+      sSvg.appendChild(svgEl('rect', { x: x0, y: 18, width: barW, height: 14, rx: 3, fill: roles.electron, opacity: 0.24, stroke: roles.electron, 'stroke-width': 1.2 }));
+      const tFull = svgEl('text', { x: x0 + barW * 0.5, y: 13, fill: roles.electron, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'middle' });
+      tFull.textContent = `界面势垒 qφ_Bn = ${snap.ms.phiBn.toFixed(3)} eV`;
+      sSvg.appendChild(tFull);
+      // Subtracted faint reference segment q*V_n (kept visible on left as dashed faint bar)
+      sSvg.appendChild(svgEl('rect', { x: x0, y: 44, width: Math.max(4, vnW), height: 14, rx: 3, fill: roles.donor, opacity: 0.16, stroke: roles.donor, 'stroke-width': 1.2, 'stroke-dasharray': '4 3' }));
+      const tVn = svgEl('text', { x: x0 + vnW * 0.5, y: 74, fill: roles.donor, 'font-size': 10.5, 'text-anchor': 'middle' });
+      tVn.textContent = `减去 qV_n = ${snap.ms.Vn.toFixed(3)} eV`;
+      sSvg.appendChild(tVn);
+      // Remaining silicon band-bending segment q*V_bi
+      sSvg.appendChild(svgEl('rect', { x: x0 + vnW + 2, y: 44, width: Math.max(2, vbiW - 2), height: 14, rx: 3, fill: roles.field, opacity: 0.72 }));
+      const tVbi = svgEl('text', { x: x0 + vnW + vbiW * 0.5, y: 74, fill: theme.inkCss, 'font-size': 10.5, 'font-weight': 600, 'text-anchor': 'middle' });
+      tVbi.textContent = `剩余 qV_bi = ${snap.ms.Vbi.toFixed(3)} eV`;
+      sSvg.appendChild(tVbi);
+      msRulerViz = sSvg;
+    }
+
+    if (showThumb && this.prevEquationClone) {
+      nextNodes.push(metaTop);
+      if (msRulerViz) nextNodes.push(msRulerViz);
+      nextNodes.push(this.prevEquationClone, eqEl, whisper, controls);
+    } else {
+      nextNodes.push(metaTop);
+      if (msRulerViz) nextNodes.push(msRulerViz);
+      nextNodes.push(eqEl, whisper, controls);
+    }
+    stageEl.replaceChildren(...nextNodes);
+
+    if (this.theoremChipEl && this.theoremChipEl.isConnected) {
+      this.theoremChipEl.remove();
+      this.theoremChipEl = null;
+    }
     this.mountTheoremChip(step, state, snap, width, height);
 
     if (this.activeSymbolId) {
       this.updateSymbolWhisper(this.activeSymbolId, snap, state);
     }
 
-    // Bottom 6-Bridge Cross-Module Knowledge Network Bar
-    const bridgeWrap = document.createElement('div');
-    bridgeWrap.className = 'ouro-bridge-bar';
+    // Bottom 6-Bridge Cross-Module Knowledge Network Bar (updated in place without wiping root)
+    if (!this.bridgeBarEl || !this.bridgeBarEl.isConnected) {
+      const bw = document.createElement('div');
+      bw.className = 'ouro-bridge-bar';
+      this.bridgeBarEl = bw;
+      this.root.appendChild(bw);
+    }
+    const bridgeWrap = this.bridgeBarEl;
+    const bridgeChildren: Node[] = [];
     const pillsRow = document.createElement('div');
     pillsRow.className = 'ouro-bridge-pills';
 
@@ -1269,7 +1414,7 @@ export class LawContinuumLayer {
       });
       pillsRow.appendChild(b);
     }
-    bridgeWrap.appendChild(pillsRow);
+    bridgeChildren.push(pillsRow);
 
     if (this.activeBridgeId) {
       const activeBr = CORE_KNOWLEDGE_BRIDGES.find((b) => b.id === this.activeBridgeId);
@@ -1308,12 +1453,10 @@ export class LawContinuumLayer {
           jumps.appendChild(jb);
         }
         detail.appendChild(jumps);
-        bridgeWrap.appendChild(detail);
+        bridgeChildren.push(detail);
       }
     }
-    this.root.appendChild(bridgeWrap);
-    this.bridgeBarEl = bridgeWrap;
-    void this.bridgeBarEl;
+    bridgeWrap.replaceChildren(...bridgeChildren);
 
     // Draw flowing SVG particle gesture guides after layout AND re-sync after FLIP finishes (~380ms)
     if (this.gestureRefreshTimer !== null) {
@@ -1334,7 +1477,11 @@ export class LawContinuumLayer {
     this.root.classList.toggle('hidden', !visible);
     if (!visible) return;
 
-    if (this.activeStage !== state.stage) {
+    const stageChanged = this.activeStage !== state.stage;
+    if (stageChanged) {
+      this.cancelInFlightAnimations();
+      this.prevEquationClone = null;
+      this.prevEquationLatexKeys.clear();
       this.activeStage = state.stage;
       this.activeTrackIdx = 0;
       this.activeStepIdx = 0;
@@ -1342,7 +1489,7 @@ export class LawContinuumLayer {
       this.sideExpanded.clear();
     }
 
-    // Consume one-shot direct track/step/expandedSymbols target (from 6-Bridge jumps or history stack restore!)
+    // Consume one-shot direct track/step/expandedSymbols target (from 6-Bridge jumps, Director cues, or history stack restore!)
     if (
       state.targetTrackIndex !== null ||
       state.targetStepIndex !== null ||
@@ -1352,12 +1499,21 @@ export class LawContinuumLayer {
       const tIdx = Math.max(0, Math.min(spec.tracks.length - 1, state.targetTrackIndex ?? this.activeTrackIdx));
       const tr = spec.tracks[tIdx];
       const sIdx = Math.max(0, Math.min(tr.steps.length - 1, state.targetStepIndex ?? 0));
+      const stepChanged = tIdx !== this.activeTrackIdx || sIdx !== this.activeStepIdx;
+      const shouldFlip = stepChanged && !stageChanged;
+      const prevRects = shouldFlip ? this.captureRects() : null;
+      if (shouldFlip) this.capturePrevEquationSnapshot();
       this.activeTrackIdx = tIdx;
       this.activeStepIdx = sIdx;
       if (state.targetExpandedSymbols !== null) {
         this.sideExpanded = new Set(state.targetExpandedSymbols);
       }
       this.callbacks.onConsumePendingTarget?.();
+      if (prevRects) {
+        this.mountUI(state, snap, width, height);
+        this.runFlipFrom(prevRects, Boolean(state.reducedMotion));
+        return;
+      }
     }
 
     const mountKey = `${state.stage}:${this.activeTrackIdx}:${this.activeStepIdx}:${state.lampOn ? 'L' : 'D'}:${width}x${height}`;

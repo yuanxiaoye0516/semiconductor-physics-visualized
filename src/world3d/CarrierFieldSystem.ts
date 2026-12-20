@@ -61,6 +61,7 @@ export class CarrierFieldSystem {
   private dummy = new THREE.Object3D();
   private randomWalk = new RandomWalkEngine(960, 20260401, 2.0e-7);
   private lastWalkStats: CrossingStats = this.randomWalk.getStats();
+  private directorWalkLocked = false;
 
   // Half-dimensions matching WaferMorphMesh
   readonly halfX = 3.2;
@@ -258,6 +259,48 @@ export class CarrierFieldSystem {
     return this.lastWalkStats.binCounts12;
   }
 
+  setDirectorWalkLocked(locked: boolean): void {
+    this.directorWalkLocked = locked;
+  }
+
+  getRandomWalkEngine(): RandomWalkEngine {
+    return this.randomWalk;
+  }
+
+  refreshWalkStats(): void {
+    this.lastWalkStats = this.randomWalk.getStats();
+  }
+
+  syncWalkConfigAndStep(dt: number, snap: PhysicsSnapshot, forceReset = false): void {
+    const nArr = snap.spatial.n_cm3;
+    const EArr = snap.spatial.Efield_Vcm;
+    const nLeft = nArr[0] ?? snap.eq.n0;
+    const nRight = nArr[nArr.length - 1] ?? snap.eq.n0;
+    const nMax = Math.max(1e6, ...nArr);
+    const isUniformZeroField =
+      Math.abs(snap.probe.dnDx) < 1e6 && Math.abs(snap.probe.Efield_Vcm) < 1e-6;
+    const boundaryMode =
+      snap.transport.selfConsistentEquilibrium || isUniformZeroField ? 'reflecting' : 'reservoir';
+    const vnCenter = snap.spatial.vn_cms
+      ? interpField(snap.spatial.vn_cms, 0)
+      : -snap.transport.muN * interpField(EArr, 0);
+    this.randomWalk.updateConfig(
+      {
+        D_cm2s: snap.transport.Dn,
+        vn_cms: vnCenter,
+        nLeft,
+        nRight,
+        profileFn: (uVal: number) => interpField(nArr, uVal) / nMax,
+        boundaryMode,
+        probeU: snap.probe.u,
+        domainLengthCm: 40e-4,
+      },
+      forceReset
+    );
+    if (dt > 0) this.randomWalk.step(dt);
+    this.lastWalkStats = this.randomWalk.getStats();
+  }
+
   private randomParticle(): MobileParticle {
     const u = Math.random() * 2 - 1;
     return {
@@ -299,29 +342,8 @@ export class CarrierFieldSystem {
     // Stage IV: Genuine 1D random-walk + drift ensemble with real plane-crossing events & 12-bin counts (NO +3 hack!)
     const pu = snap.probe.u;
     const isTransport = stage === 'transport';
-    if (isTransport) {
-      const nLeft = nArr[0] ?? snap.eq.n0;
-      const nRight = nArr[nArr.length - 1] ?? snap.eq.n0;
-      const nMax = Math.max(1e6, ...nArr);
-      const isUniformZeroField =
-        Math.abs(snap.probe.dnDx) < 1e6 && Math.abs(snap.probe.Efield_Vcm) < 1e-6;
-      const boundaryMode =
-        snap.transport.selfConsistentEquilibrium || isUniformZeroField ? 'reflecting' : 'reservoir';
-      const vnCenter = snap.spatial.vn_cms
-        ? interpField(snap.spatial.vn_cms, 0)
-        : -snap.transport.muN * interpField(EArr, 0);
-      this.randomWalk.updateConfig({
-        D_cm2s: snap.transport.Dn,
-        vn_cms: vnCenter,
-        nLeft,
-        nRight,
-        profileFn: (uVal: number) => interpField(nArr, uVal) / nMax,
-        boundaryMode,
-        probeU: pu,
-        domainLengthCm: 40e-4,
-      });
-      this.randomWalk.step(dt);
-      this.lastWalkStats = this.randomWalk.getStats();
+    if (isTransport && !this.directorWalkLocked) {
+      this.syncWalkConfigAndStep(dt, snap, false);
     }
 
     // Update theme-responsive emissives & tracer trail visibility for both dark and light paper

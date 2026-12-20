@@ -54,6 +54,11 @@ export class SiliconWorld3D {
   private onProbeChange: (u: number) => void;
   private onEndoscopeRequest: () => void;
   private onScaleRequest?: (targetZoom: number) => void;
+  private onUserInteract?: (kind: 'orbit' | 'zoom' | 'probe' | 'entry-bond') => void;
+  private pointerDownPos: { x: number; y: number } | null = null;
+  private orbitNotifiedThisDrag = false;
+  private touchPinchStartDist: number | null = null;
+  private entryBondInteractive = false;
 
   private desiredCamTarget = new THREE.Vector3(0, 0.25, 0);
   private desiredCamPos = new THREE.Vector3(0.4, 2.35, 8.8);
@@ -69,13 +74,15 @@ export class SiliconWorld3D {
     initialSnapshot: PhysicsSnapshot,
     onProbeChange: (u: number) => void,
     onEndoscopeRequest: () => void,
-    onScaleRequest?: (targetZoom: number) => void
+    onScaleRequest?: (targetZoom: number) => void,
+    onUserInteract?: (kind: 'orbit' | 'zoom' | 'probe' | 'entry-bond') => void
   ) {
     this.container = container;
     this.latestSnapshot = initialSnapshot;
     this.onProbeChange = onProbeChange;
     this.onEndoscopeRequest = onEndoscopeRequest;
     this.onScaleRequest = onScaleRequest;
+    this.onUserInteract = onUserInteract;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x121316);
@@ -154,18 +161,35 @@ export class SiliconWorld3D {
 
     dom.addEventListener('pointerdown', (e) => {
       this.cameraTransitionTimer = 0; // cancel auto-tween when user manually orbits
-      if (this.zoomScale >= 1.35) return;
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.orbitNotifiedThisDrag = false;
       updatePointer(e);
       this.raycaster.setFromCamera(this.pointer, this.camera);
+      if (this.entryBondInteractive && this.lattice.getEntryBondMesh().visible) {
+        const bondHits = this.raycaster.intersectObject(this.lattice.getEntryBondMesh(), false);
+        if (bondHits.length > 0) {
+          this.lattice.pulseEntryBond();
+          this.onUserInteract?.('entry-bond');
+          return;
+        }
+      }
+      if (this.zoomScale >= 1.35) return;
       const hits = this.raycaster.intersectObject(this.probePlane, false);
       if (hits.length > 0) {
         this.isDraggingProbe = true;
         this.controls.enabled = false;
         dom.style.cursor = 'ew-resize';
+        this.onUserInteract?.('probe');
       }
     });
 
     window.addEventListener('pointermove', (e) => {
+      if (this.pointerDownPos && !this.isDraggingProbe && !this.orbitNotifiedThisDrag) {
+        if (Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 7) {
+          this.orbitNotifiedThisDrag = true;
+          this.onUserInteract?.('orbit');
+        }
+      }
       if (!this.isDraggingProbe) {
         if (this.zoomScale < 1.35) {
           updatePointer(e);
@@ -186,11 +210,53 @@ export class SiliconWorld3D {
     });
 
     window.addEventListener('pointerup', () => {
+      this.pointerDownPos = null;
+      this.orbitNotifiedThisDrag = false;
       if (this.isDraggingProbe) {
         this.isDraggingProbe = false;
         this.controls.enabled = true;
         dom.style.cursor = 'grab';
       }
+    });
+
+    // Touch pinch-to-zoom parity with mouse wheel scale switching
+    dom.addEventListener(
+      'touchstart',
+      (e) => {
+        if (e.touches.length === 2) {
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          this.touchPinchStartDist = Math.hypot(dx, dy);
+        }
+      },
+      { passive: true }
+    );
+    dom.addEventListener(
+      'touchmove',
+      (e) => {
+        if (e.touches.length === 2 && this.touchPinchStartDist && this.wheelDiveCooldown <= 0) {
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          const ratio = Math.hypot(dx, dy) / Math.max(12, this.touchPinchStartDist);
+          if (ratio > 1.35) {
+            this.touchPinchStartDist = Math.hypot(dx, dy);
+            this.wheelDiveCooldown = 0.65;
+            this.onUserInteract?.('zoom');
+            if (this.zoomScale < 0.32 && this.onScaleRequest) this.onScaleRequest(0.55);
+            else if (this.zoomScale < 1.35) this.onEndoscopeRequest();
+          } else if (ratio < 0.72) {
+            this.touchPinchStartDist = Math.hypot(dx, dy);
+            this.wheelDiveCooldown = 0.65;
+            this.onUserInteract?.('zoom');
+            if (this.zoomScale >= 1.35) this.onEndoscopeRequest();
+            else if (this.onScaleRequest) this.onScaleRequest(0.20);
+          }
+        }
+      },
+      { passive: true }
+    );
+    dom.addEventListener('touchend', () => {
+      this.touchPinchStartDist = null;
     });
 
     dom.addEventListener('dblclick', () => {
@@ -201,6 +267,7 @@ export class SiliconWorld3D {
     dom.addEventListener(
       'wheel',
       (e) => {
+        this.onUserInteract?.('zoom');
         if (this.wheelDiveCooldown > 0) return;
         const dist = this.camera.position.distanceTo(this.controls.target);
         if (this.zoomScale < 1.35 && this.zoomScale >= 0.32 && e.deltaY < 0 && dist < 4.8) {
@@ -270,6 +337,97 @@ export class SiliconWorld3D {
 
   getJunctionStackMeta(snap: PhysicsSnapshot) {
     return this.emergingMath.getJunctionStackMeta(snap);
+  }
+
+  getBandProjectionFrame() {
+    return this.emergingMath.getBandProjectionFrame();
+  }
+
+  /**
+   * Projects the 8 corners of the 3D wafer + active band stack into viewport screen coordinates
+   * so FloatingTraceGhost docks cleanly in whitespace without overlapping the crystal or timeline.
+   */
+  getWaferScreenBounds(): { left: number; right: number; top: number; bottom: number; width: number; height: number } {
+    const meta = this.emergingMath.getJunctionStackMeta(this.latestSnapshot);
+    const hx = this.wafer.halfX + this.latestSnapshot.contact.gapNorm * 0.65;
+    const minY = -this.wafer.halfY;
+    const maxY = meta.isStacked ? meta.eTopY : this.wafer.halfY + 1.15;
+    const hz = this.wafer.halfZ;
+    let left = Infinity;
+    let right = -Infinity;
+    let top = Infinity;
+    let bottom = -Infinity;
+    const xs = [-hx, hx];
+    const ys = [minY, maxY];
+    const zs = [-hz, hz];
+    for (const x of xs) {
+      for (const y of ys) {
+        for (const z of zs) {
+          const p = this.projectToScreen([x, y, z]);
+          if (p.visible) {
+            left = Math.min(left, p.x);
+            right = Math.max(right, p.x);
+            top = Math.min(top, p.y);
+            bottom = Math.max(bottom, p.y);
+          }
+        }
+      }
+    }
+    if (!Number.isFinite(left)) {
+      const vw = this.container.clientWidth;
+      const vh = this.container.clientHeight;
+      return { left: vw * 0.2, right: vw * 0.8, top: vh * 0.2, bottom: vh * 0.8, width: vw * 0.6, height: vh * 0.6 };
+    }
+    return { left, right, top, bottom, width: right - left, height: bottom - top };
+  }
+
+  setCameraPose(pos: [number, number, number], target: [number, number, number], immediate = false): void {
+    this.desiredCamPos.set(pos[0], pos[1], pos[2]);
+    this.desiredCamTarget.set(target[0], target[1], target[2]);
+    if (immediate) {
+      this.camera.position.copy(this.desiredCamPos);
+      this.controls.target.copy(this.desiredCamTarget);
+      this.cameraTransitionTimer = 0;
+      this.controls.update();
+    } else {
+      this.cameraTransitionTimer = 0.85;
+    }
+  }
+
+  getCameraPose(): { pos: [number, number, number]; target: [number, number, number] } {
+    return {
+      pos: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      target: [this.controls.target.x, this.controls.target.y, this.controls.target.z],
+    };
+  }
+
+  setEntryBondHighlight(enabled: boolean): void {
+    this.entryBondInteractive = enabled;
+    this.lattice.setEntryBondHighlight(enabled);
+  }
+
+  pulseEntryBond(): void {
+    this.lattice.pulseEntryBond();
+  }
+
+  getEntryBondWorldMid(): [number, number, number] {
+    return this.lattice.getEntryBondWorldMid();
+  }
+
+  setDirectorWalkLocked(locked: boolean): void {
+    this.carriers.setDirectorWalkLocked(locked);
+  }
+
+  getRandomWalkEngine() {
+    return this.carriers.getRandomWalkEngine();
+  }
+
+  syncWalkDeterministic(dt: number, snap: PhysicsSnapshot, forceReset = false): void {
+    this.carriers.syncWalkConfigAndStep(dt, snap, forceReset);
+  }
+
+  refreshWalkStats(): void {
+    this.carriers.refreshWalkStats();
   }
 
   /**
@@ -383,7 +541,7 @@ export class SiliconWorld3D {
       const latticeBlend = rawBlend * rawBlend * (3 - 2 * rawBlend);
       const showMacro = latticeBlend < 0.98;
       const showLattice = latticeBlend > 0.02;
-      const macroBodyFade = smoothstep(0.25, 0.48, this.renderZoom);
+      const macroBodyFade = 0.18 + 0.82 * smoothstep(0.24, 0.46, this.renderZoom);
 
       const gapShift = this.latestSnapshot.contact.gapNorm * 0.65;
       const colGapShift =

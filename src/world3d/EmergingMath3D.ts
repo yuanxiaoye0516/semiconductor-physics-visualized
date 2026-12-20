@@ -78,6 +78,8 @@ export class EmergingMath3D {
   private psiCurveLine: THREE.Line;
   private psiFlipLine: THREE.Line;
   private ecLine: THREE.Line;
+  private zeroBiasEcLine: THREE.Line;
+  private vacuumRefLine: THREE.Line;
   private evLine: THREE.Line;
   private eiLine: THREE.Line;
   private efLineLeft: THREE.Line;
@@ -174,6 +176,20 @@ export class EmergingMath3D {
     this.psiCurveLine = makeLine(roleHex.fermi, 0.9);
     this.psiFlipLine = makeLine(roleHex.electron, 0.95);
     this.ecLine = makeLine(roleHex.electron, 0.96);
+    const zbGeo = new THREE.BufferGeometry();
+    zbGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(CURVE_SAMPLES * 3), 3));
+    this.zeroBiasEcLine = new THREE.Line(
+      zbGeo,
+      new THREE.LineDashedMaterial({ color: roleHex.electron, dashSize: 0.14, gapSize: 0.10, transparent: true, opacity: 0.45 })
+    );
+    this.zeroBiasEcLine.visible = false;
+    const vacGeo = new THREE.BufferGeometry();
+    vacGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(2 * 3), 3));
+    this.vacuumRefLine = new THREE.Line(
+      vacGeo,
+      new THREE.LineDashedMaterial({ color: roleHex.lattice, dashSize: 0.12, gapSize: 0.08, transparent: true, opacity: 0.55 })
+    );
+    this.vacuumRefLine.visible = false;
     this.evLine = makeLine(roleHex.hole, 0.94);
     this.eiLine = makeLine(roleHex.lattice, 0.34);
     this.efLineLeft = makeLine(roleHex.fermi, 0.92);
@@ -323,6 +339,8 @@ export class EmergingMath3D {
       this.psiCurveLine,
       this.psiFlipLine,
       this.ecLine,
+      this.zeroBiasEcLine,
+      this.vacuumRefLine,
       this.evLine,
       this.eiLine,
       this.efLineLeft,
@@ -338,6 +356,41 @@ export class EmergingMath3D {
       this.splitLeadUpper,
       this.splitLeadLower
     );
+  }
+
+  private bandFrame = {
+    visible: false,
+    semiStartU: -0.96,
+    eMin: -0.78,
+    eMaxBand: 0.78,
+    bandHeightBase: 1.0,
+    bandSpanY: 0.86,
+    gapShift: 0,
+    colGapShift: 0,
+    zBand: 0.22,
+    driftTiltVisScale: 1.0,
+  };
+
+  /**
+   * Returns the exact active 3D energy-band coordinate mapping used by the rendered curves
+   * so BandRulerOverlay anchors labels, dashed projections & rulers directly onto calculated curves.
+   */
+  getBandProjectionFrame() {
+    const f = this.bandFrame;
+    const span = Math.max(1.2, f.eMaxBand - f.eMin);
+    return {
+      visible: f.visible,
+      semiStartU: f.semiStartU,
+      eMin: f.eMin,
+      eMaxBand: f.eMaxBand,
+      bandHeightBase: f.bandHeightBase,
+      bandSpanY: f.bandSpanY,
+      zBand: f.zBand,
+      driftTiltVisScale: f.driftTiltVisScale,
+      shiftX: (uVal: number) =>
+        uVal * this.halfX + (uVal < 0 ? -f.gapShift : f.gapShift) + (uVal > 0.22 ? f.colGapShift : 0),
+      mapBandY: (ev: number) => f.bandHeightBase + ((ev - f.eMin) / span) * f.bandSpanY,
+    };
   }
 
   /**
@@ -438,8 +491,8 @@ export class EmergingMath3D {
       return;
     }
 
-    // Continuous zoom-out fade: curves persist as a calm 0.10 silhouette behind the tactile equation
-    const curveFade = 0.10 + 0.90 * smoothstep(0.19, 0.34, zoomScale);
+    // Continuous zoom-out fade: curves persist as a calm silhouette behind the tactile equation
+    const curveFade = 0.20 + 0.80 * smoothstep(0.19, 0.34, zoomScale);
 
     const theme = getThemeTokens(lampOn);
     const roleHex = getRoleHex(lampOn);
@@ -760,6 +813,14 @@ export class EmergingMath3D {
     this.evLine.visible = showBands;
     this.eiLine.visible = showBands && stage !== 'lattice';
     this.bandFillMesh.visible = showBands;
+    const showZeroBiasRef =
+      showBands &&
+      snap.contact.gapNorm <= 0.001 &&
+      ((stage === 'ms' && snap.ms && Math.abs(snap.ms.V) > 1e-3) ||
+        (stage === 'pn' && snap.pn && Math.abs(snap.pn.V) > 1e-3));
+    this.zeroBiasEcLine.visible = Boolean(showZeroBiasRef);
+    const showVacRef = showBands && stage === 'ms' && snap.contact.gapNorm > 0.05 && Boolean(snap.ms);
+    this.vacuumRefLine.visible = showVacRef;
     this.efLineLeft.visible = showBands && (stage !== 'lattice' || emergenceT >= 0.40);
     this.efLineRight.visible = showBands && (stage !== 'lattice' || emergenceT >= 0.40);
     this.metalEfLine.visible = showBands && (stage === 'ms' || stage === 'mos');
@@ -795,6 +856,15 @@ export class EmergingMath3D {
       if (stage === 'ms' || stage === 'mos') {
         sampleE.push(snap.spatial.efn_eV[0]);
       }
+      if (showZeroBiasRef) {
+        const zbArr = stage === 'ms' ? snap.ms!.zeroBiasEc_eV : snap.pn!.zeroBiasEc_eV;
+        for (let k = 0; k < zbArr.length; k++) {
+          if (snap.spatial.u[k] >= semiStartU - 1e-4) sampleE.push(zbArr[k]);
+        }
+      }
+      if (showVacRef && snap.ms) {
+        sampleE.push(snap.ms.phiM);
+      }
       if (sampleE.length > 0) {
         eMin = Math.min(...sampleE);
         eMaxBand = Math.max(...sampleE);
@@ -802,6 +872,19 @@ export class EmergingMath3D {
     }
     const span = Math.max(1.2, eMaxBand - eMin);
     const mapBandY = (ev: number) => bandHeightBase + ((ev - eMin) / span) * bandSpanY;
+
+    this.bandFrame = {
+      visible: showBands,
+      semiStartU,
+      eMin,
+      eMaxBand,
+      bandHeightBase,
+      bandSpanY,
+      gapShift,
+      colGapShift,
+      zBand: 0.22,
+      driftTiltVisScale,
+    };
 
     if (showBands || psiFlipActive) {
       const ecAttr = this.ecLine.geometry.attributes.position as THREE.BufferAttribute;
@@ -865,6 +948,32 @@ export class EmergingMath3D {
           const flipY = psiStartY * (1 - flipProgress) + ecY * flipProgress;
           psiAttr.setXYZ(i, x, flipY, 0.24);
         }
+      }
+
+      const bOp = showBands ? Math.max(0.15, bandAlpha) * curveFade : 0;
+      if (this.zeroBiasEcLine.visible) {
+        const zbArr = stage === 'ms' ? snap.ms!.zeroBiasEc_eV : snap.pn!.zeroBiasEc_eV;
+        const zbAttr = this.zeroBiasEcLine.geometry.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < CURVE_SAMPLES; i++) {
+          const u = semiStartU + (i / (CURVE_SAMPLES - 1)) * (0.96 - semiStartU);
+          const zy = mapBandY(interpArr(zbArr, u));
+          zbAttr.setXYZ(i, shiftX(u), zy, 0.215);
+        }
+        zbAttr.needsUpdate = true;
+        this.zeroBiasEcLine.computeLineDistances();
+        (this.zeroBiasEcLine.material as THREE.LineDashedMaterial).color.setHex(roleHex.electron);
+        (this.zeroBiasEcLine.material as THREE.LineDashedMaterial).opacity = 0.52 * bOp;
+      }
+
+      if (this.vacuumRefLine.visible && snap.ms) {
+        const vacY = mapBandY(snap.ms.phiM);
+        const vAttr = this.vacuumRefLine.geometry.attributes.position as THREE.BufferAttribute;
+        vAttr.setXYZ(0, shiftX(-0.96), vacY, 0.215);
+        vAttr.setXYZ(1, shiftX(0.96), vacY, 0.215);
+        vAttr.needsUpdate = true;
+        this.vacuumRefLine.computeLineDistances();
+        (this.vacuumRefLine.material as THREE.LineDashedMaterial).color.setHex(roleHex.lattice);
+        (this.vacuumRefLine.material as THREE.LineDashedMaterial).opacity = 0.62 * bOp;
       }
 
       if (this.metalEfLine.visible) {
@@ -950,7 +1059,6 @@ export class EmergingMath3D {
       eiAttr.needsUpdate = true;
       efnAttr.needsUpdate = true;
       efpAttr.needsUpdate = true;
-      const bOp = showBands ? Math.max(0.15, bandAlpha) * curveFade : 0;
       (this.ecLine.material as THREE.LineBasicMaterial).opacity = 0.95 * bOp;
       (this.evLine.material as THREE.LineBasicMaterial).opacity = 0.9 * bOp;
       (this.eiLine.material as THREE.LineBasicMaterial).opacity = (stage === 'doping' ? 0.58 : 0.34) * bOp;

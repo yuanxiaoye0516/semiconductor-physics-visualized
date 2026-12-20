@@ -36,6 +36,7 @@ export interface PNJunctionResult {
   Efield_Vcm: number[];
   psi_V: number[];
   ec_eV: number[];
+  zeroBiasEc_eV: number[]; // zero-bias conduction-band reference on identical xUm grid (eV)
   ev_eV: number[];
   ei_eV: number[];
   efn_eV: number[];
@@ -148,6 +149,7 @@ export function solvePNJunction(
   const Efield_Vcm: number[] = [];
   const psi_V: number[] = [];
   const ec_eV: number[] = [];
+  const zeroBiasEc_eV: number[] = [];
   const ev_eV: number[] = [];
   const ei_eV: number[] = [];
   const efn_eV: number[] = [];
@@ -197,6 +199,22 @@ export function solvePNJunction(
     ei_eV.push(ei);
     ec_eV.push(ei + Eg / 2 - eiOffset_eV);
     ev_eV.push(ei - Eg / 2 - eiOffset_eV);
+
+    // Zero-bias conduction-band reference on the same spatial axis (for biased dashed overlay)
+    const { xp_cm: xp0, xn_cm: xn0 } = computeW(0);
+    let psi0 = 0;
+    if (x_cm < -xp0) psi0 = 0;
+    else if (x_cm < 0) {
+      const dx0 = x_cm + xp0;
+      psi0 = (Q_E * Na * dx0 * dx0) / (2 * EPS_SI);
+    } else if (x_cm <= xn0) {
+      const dx0 = xn0 - x_cm;
+      psi0 = Vd - (Q_E * Nd * dx0 * dx0) / (2 * EPS_SI);
+    } else {
+      psi0 = Vd;
+    }
+    const ei0 = eiP - psi0;
+    zeroBiasEc_eV.push(ei0 + Eg / 2 - eiOffset_eV);
 
     let nVal: number;
     let pVal: number;
@@ -308,6 +326,7 @@ export function solvePNJunction(
     Efield_Vcm,
     psi_V,
     ec_eV,
+    zeroBiasEc_eV,
     ev_eV,
     ei_eV,
     efn_eV,

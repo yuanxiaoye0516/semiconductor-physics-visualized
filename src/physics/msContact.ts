@@ -9,6 +9,12 @@ export interface MSContactResult {
   phiBp: number; // P-type Schottky barrier height Eg/q - phi_Bn (exact complementarity!)
   pinningS: number; // Fermi-level pinning factor S = d(phiBn)/d(phiM)
   Vd: number; // Built-in potential phi_Bn - (E_c - E_F)/q (V); <0 => accumulation
+  Vbi: number; // Explicit alias for built-in potential V_bi (avoid confusion with drain voltage V_DS)
+  Vn: number; // (E_c,bulk - E_F)/q (V / eV)
+  bending_V: number; // Actual silicon band-edge drop E_c(0+) - E_c,bulk (V); equals V_bi - V in depletion, 0 at flatband, <0 in accumulation
+  chiSi: number; // Silicon electron affinity (eV)
+  depletionApproxValid: boolean; // true when Schottky depletion model V_bi > 0 and V_bi - V >= 2*V_t
+  zeroBiasEc_eV: number[]; // Zero-bias conduction-band reference curve on the identical spatial grid (eV)
   Nd: number;
   V: number;
   W_um: number;
@@ -63,7 +69,9 @@ export function solveMSContact(
   // Exact linear Bardeen interpolation; NO independent clamping that breaks complementarity!
   const phiBn = S * phiBnIdeal + (1 - S) * phi0;
   const phiBp = Eg - phiBn; // Guaranteed: phiBn + phiBp === Eg identically
-  const Vd = phiBn - eq.ecRelEf; // >0 depletion/rectifying, <=0 accumulation
+  const Vn = eq.ecRelEf;
+  const Vd = phiBn - Vn; // >0 depletion/rectifying, ~0 flatband, <0 accumulation
+  const Vbi = Vd;
 
   // Characteristic tunneling energy E_00 = (q hbar / 2) * sqrt(Nd / (m* eps_s)) ~ 1.85e-11 * sqrt(Nd) eV
   const E00_eV = 1.85e-11 * Math.sqrt(Math.max(1e14, Nd));
@@ -78,7 +86,7 @@ export function solveMSContact(
 
   let transportMechanism: MSContactResult['transportMechanism'];
   let contactType: MSContactResult['contactType'];
-  if (Vd <= 0.02) {
+  if (Vd <= 1e-4) {
     transportMechanism = 'accumulation';
     contactType = 'accumulation-ohmic';
   } else if (E00OverKT >= 1.8 && tunnelingFactor > 0.35) {
@@ -92,7 +100,10 @@ export function solveMSContact(
     contactType = 'schottky';
   }
 
-  const Veff = Vd > 0.02 ? Math.max(2 * Vt, Vd - V) : 0;
+  const rawDrop = Vd > 1e-4 ? Vd - V : 0;
+  const depletionApproxValid = Vd > 1e-4 && rawDrop >= 2 * Vt;
+  const Veff = Vd > 1e-4 ? Math.max(0, rawDrop) : 0;
+  const W0_cm = Vd > 1e-4 ? Math.sqrt((2 * EPS_SI * Vd) / (Q_E * Nd)) : 0;
   const W_cm = Veff > 0 ? Math.sqrt((2 * EPS_SI * Veff) / (Q_E * Nd)) : 0;
   const W_um = W_cm * 1e4;
   const Emax_Vcm = W_cm > 0 ? -(Q_E * Nd * W_cm) / EPS_SI : 0;
@@ -115,8 +126,9 @@ export function solveMSContact(
     return jTotal * 1e3;
   };
 
-  // Spatial axis: u in [-1, 0) is Metal, u in [0, 1] is n-Si
-  const xHalfUm = Math.max(0.6, Math.min(5.0, W_um * 1.9 + 0.45));
+  // Spatial axis: u in [-1, 0) is Metal, u in [0, 1] is n-Si (anchored to max(W, W0) so zero-bias reference aligns!)
+  const W0_um = W0_cm * 1e4;
+  const xHalfUm = Math.max(0.6, Math.min(5.0, Math.max(W_um, W0_um) * 1.9 + 0.45));
   const xHalfCm = xHalfUm * 1e-4;
 
   const u: number[] = [];
@@ -125,12 +137,14 @@ export function solveMSContact(
   const Efield_Vcm: number[] = [];
   const psi_V: number[] = [];
   const ec_eV: number[] = [];
+  const zeroBiasEc_eV: number[] = [];
   const ev_eV: number[] = [];
   const ei_eV: number[] = [];
   const efn_eV: number[] = [];
   const efp_eV: number[] = [];
   const n_cm3: number[] = [];
   const p_cm3: number[] = [];
+  let siInterfaceIdx = -1;
 
   for (let i = 0; i < samples; i++) {
     const ui = -1 + (2 * i) / (samples - 1);
@@ -144,6 +158,7 @@ export function solveMSContact(
       Efield_Vcm.push(0);
       psi_V.push(0);
       ec_eV.push(-0.8);
+      zeroBiasEc_eV.push(-0.8);
       ev_eV.push(-2.4);
       ei_eV.push(-1.2);
       efn_eV.push(0);
@@ -151,34 +166,63 @@ export function solveMSContact(
       n_cm3.push(1e22);
       p_cm3.push(1e2);
     } else {
+      if (siInterfaceIdx < 0) siInterfaceIdx = i;
       let rho = 0;
       let E = 0;
       let psi = 0;
       let ec = 0;
+      let ec0 = 0;
 
-      if (Vd > 0.02) {
-        // Depletion / Schottky contact: E_c(0) = phi_Bn, bends UP toward interface (psi(0) = 0, psi(inf) = Veff)
-        if (x_cm <= W_cm) {
-          rho = Q_E * Nd;
-          const dx = W_cm - x_cm;
-          E = -(Q_E * Nd * dx) / EPS_SI;
-          psi = Veff - (Q_E * Nd * dx * dx) / (2 * EPS_SI);
-        } else {
-          psi = Veff;
+      if (Vd > 1e-4) {
+        // Zero-bias conduction-band reference on the exact same spatial grid
+        let psi0 = Vd;
+        if (x_cm <= W0_cm) {
+          const dx0 = W0_cm - x_cm;
+          psi0 = Vd - (Q_E * Nd * dx0 * dx0) / (2 * EPS_SI);
         }
-        ec = phiBn - psi;
+        ec0 = phiBn - psi0;
+
+        if (rawDrop > 1e-6) {
+          // Depletion / Schottky contact: E_c(0+) = phi_Bn, bends UP toward interface (psi(0) = 0, psi(inf) = V_bi - V)
+          if (x_cm <= W_cm) {
+            rho = Q_E * Nd;
+            const dx = W_cm - x_cm;
+            E = -(Q_E * Nd * dx) / EPS_SI;
+            psi = Veff - (Q_E * Nd * dx * dx) / (2 * EPS_SI);
+          } else {
+            psi = Veff;
+          }
+          ec = phiBn - psi;
+        } else if (Math.abs(rawDrop) <= 1e-6) {
+          // Exact flatband condition V === V_bi: bending collapses cleanly to 0
+          rho = 0;
+          E = 0;
+          psi = 0;
+          ec = Vn + V;
+        } else {
+          // Forward bias beyond flatband: mild downward accumulation bending (flagged out of depletion approximation)
+          const Lacc = Math.max(2e-7, 0.04e-4);
+          const accAmp = Math.min(0.22, -rawDrop);
+          const expDecay = Math.exp(-x_cm / Lacc);
+          psi = accAmp * expDecay;
+          E = psi / Lacc;
+          rho = -(EPS_SI * E) / Lacc;
+          ec = (Vn + V) - psi;
+        }
+      } else if (Math.abs(Vd) <= 1e-4) {
+        ec0 = Vn;
+        ec = Vn + V;
       } else {
-        // Accumulation contact (phi_m < phi_s, V_D <= 0):
-        // Electrons pour from metal into n-Si => negative surface space charge (rho < 0),
-        // E(x) = -dpsi/dx > 0 pointing from Metal -> Si, psi(0) = |V_D| > 0 -> psi(inf) = 0,
-        // E_c(x) = E_c,bulk - psi(x) bends DOWNWARD at the interface, so n(0) > N_D!
+        // Accumulation contact (phi_m < phi_s, V_bi < 0):
         const Lacc = Math.max(2e-7, 0.04e-4);
         const accAmp = Math.min(0.22, Math.abs(Vd));
         const expDecay = Math.exp(-x_cm / Lacc);
-        psi = accAmp * expDecay;
+        const psiAcc = accAmp * expDecay;
+        ec0 = Vn - psiAcc;
+        psi = psiAcc;
         E = psi / Lacc; // E = -dpsi/dx > 0
         rho = -(EPS_SI * E) / Lacc; // rho = eps * dE/dx < 0 (excess electrons!)
-        ec = (eq.ecRelEf + V) - psi;
+        ec = (Vn + V) - psi;
       }
 
       rho_Ccm3.push(rho);
@@ -188,6 +232,7 @@ export function solveMSContact(
       const ev = ec - Eg;
       const ei = ec - Eg / 2 + eq.ei_eV;
       ec_eV.push(ec);
+      zeroBiasEc_eV.push(ec0);
       ev_eV.push(ev);
       ei_eV.push(ei);
       efn_eV.push(V);
@@ -199,6 +244,8 @@ export function solveMSContact(
       p_cm3.push(pVal);
     }
   }
+
+  const bending_V = siInterfaceIdx >= 0 ? ec_eV[siInterfaceIdx] - ec_eV[samples - 1] : 0;
 
   const ivSweep: { V: number; J_mAcm2: number }[] = [];
   for (let i = 0; i <= 80; i++) {
@@ -214,6 +261,12 @@ export function solveMSContact(
     phiBp,
     pinningS: S,
     Vd,
+    Vbi,
+    Vn,
+    bending_V,
+    chiSi: CHI_SI,
+    depletionApproxValid,
+    zeroBiasEc_eV,
     Nd,
     V,
     W_um,

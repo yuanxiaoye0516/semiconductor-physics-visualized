@@ -30,6 +30,10 @@ export class DiamondLattice3D {
   private freeElectronsMesh: THREE.InstancedMesh;
   private bondFlashesMesh: THREE.InstancedMesh;
   private eFieldArrows: THREE.Group;
+  private entryBondMesh: THREE.Mesh;
+  private entryBondPulse = 0;
+  private entryBondHighlightEnabled = false;
+  private entryBondIdx = 0;
 
   private dummy = new THREE.Object3D();
   private upVec = new THREE.Vector3(0, 1, 0);
@@ -207,9 +211,33 @@ export class DiamondLattice3D {
       this.eFieldArrows.add(arr);
     }
 
+    // One central forming covalent bond highlighted on the entry screen / epilogue
+    let bestBondIdx = 0;
+    let bestBondDist = Infinity;
+    this.bonds.forEach((bd, idx) => {
+      const mid = new THREE.Vector3().addVectors(this.basePositions[bd.a], this.basePositions[bd.b]).multiplyScalar(0.5);
+      const d = mid.length();
+      if (d < bestBondDist) {
+        bestBondDist = d;
+        bestBondIdx = idx;
+      }
+    });
+    this.entryBondIdx = bestBondIdx;
+    this.entryBondMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.052, 0.052, 1, 14),
+      new THREE.MeshBasicMaterial({
+        color: initRole.electron,
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+      })
+    );
+    this.entryBondMesh.visible = false;
+
     this.group.add(
       this.atomMesh,
       this.bondMesh,
+      this.entryBondMesh,
       this.impurityMesh,
       this.secondaryImpurityMesh,
       this.boundCarrierMesh,
@@ -481,5 +509,47 @@ export class DiamondLattice3D {
         }
       });
     }
+
+    // 8. Single central forming covalent bond pulse (welcome screen / epilogue)
+    if (this.entryBondPulse > 0) this.entryBondPulse = Math.max(0, this.entryBondPulse - dt * 1.4);
+    const showEntryBond = (this.entryBondHighlightEnabled || this.entryBondPulse > 0.01) && this.bonds.length > 0;
+    this.entryBondMesh.visible = showEntryBond;
+    if (showEntryBond) {
+      const eb = this.bonds[this.entryBondIdx];
+      const pa = this.livePositions[eb.a];
+      const pb = this.livePositions[eb.b];
+      this.tmpMid.addVectors(pa, pb).multiplyScalar(0.5);
+      this.tmpDir.subVectors(pb, pa);
+      const len = Math.max(0.05, this.tmpDir.length());
+      this.tmpQuat.setFromUnitVectors(this.upVec, this.tmpDir.normalize());
+      this.entryBondMesh.position.copy(this.tmpMid);
+      this.entryBondMesh.quaternion.copy(this.tmpQuat);
+      const pulseScale = 1 + 0.35 * this.entryBondPulse;
+      this.entryBondMesh.scale.set(pulseScale, len * (0.85 + 0.15 * Math.sin(time * 2.2)), pulseScale);
+      const mat = this.entryBondMesh.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(roleHex.electron);
+      const baseOp = this.entryBondHighlightEnabled ? 0.28 + 0.18 * (0.5 + 0.5 * Math.sin(time * 2.6)) : 0;
+      mat.opacity = Math.min(0.95, baseOp + this.entryBondPulse * 0.65);
+    }
+  }
+
+  setEntryBondHighlight(enabled: boolean): void {
+    this.entryBondHighlightEnabled = enabled;
+  }
+
+  pulseEntryBond(): void {
+    this.entryBondPulse = 1.0;
+  }
+
+  getEntryBondMesh(): THREE.Mesh {
+    return this.entryBondMesh;
+  }
+
+  getEntryBondWorldMid(): [number, number, number] {
+    if (this.bonds.length === 0) return [0, 0, 0];
+    const eb = this.bonds[this.entryBondIdx];
+    const pa = this.livePositions[eb.a];
+    const pb = this.livePositions[eb.b];
+    return [(pa.x + pb.x) * 0.5, (pa.y + pb.y) * 0.5, (pa.z + pb.z) * 0.5];
   }
 }

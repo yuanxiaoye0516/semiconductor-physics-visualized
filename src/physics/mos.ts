@@ -11,7 +11,9 @@ export interface MosResult {
   phiMs: number;
   Qox_1e10: number;
   Vt_threshold: number; // V_T threshold voltage (V)
-  psiB: number; // bulk Fermi potential (V, positive for P-type)
+  psiB: number; // bulk Fermi potential (V, positive for P-type, unclamped!)
+  phiF: number; // explicit alias for P-substrate bulk Fermi potential (E_i,bulk - E_F)/q
+  nearIntrinsic: boolean; // true when p_p0 approaches n_i (psiB < 2*Vt or ni/Na > 0.1)
   psiS: number; // surface potential (V)
   Vox: number; // oxide voltage drop (V)
   Cox_nFcm2: number;
@@ -71,7 +73,8 @@ export function solveSurfacePotential(
 
   const tox_cm = Math.max(1e-7, tox_nm * 1e-7);
   const Cox = EPS_OX / tox_cm; // F/cm^2
-  const psiB = Math.max(0.05, Vt * Math.log(pp0 / ni));
+  // Remove silent 0.05 V floor so near-intrinsic regimes are reported truthfully (not disguised!)
+  const psiB = Math.max(0, Vt * Math.log(Math.max(1, pp0 / ni)));
 
   // Debye length L_D = sqrt(eps_s * Vt / (2 * q * pp0))
   const LD = Math.sqrt((EPS_SI * Vt) / (2 * Q_E * pp0));
@@ -132,7 +135,7 @@ export function solveSurfacePotential(
 
   let ChfNorm = ClfNorm;
   if (psiS > 0) {
-    const xdMax = Math.sqrt((4 * EPS_SI * psiB) / (Q_E * Na));
+    const xdMax = Math.sqrt((4 * EPS_SI * Math.max(1e-6, psiB)) / (Q_E * Na));
     const CdepMin = EPS_SI / xdMax;
     const xdCurr = Math.sqrt((2 * EPS_SI * Math.max(1e-4, psiDep)) / (Q_E * Na));
     const CdepCurr = EPS_SI / Math.max(1e-7, xdCurr);
@@ -201,7 +204,8 @@ export function solveMOS(
   const Eox = Vox / tox_cm;
   const EsiSurf = (EPS_OX / EPS_SI) * Eox; // exact boundary condition: eps_ox * E_ox = eps_s * E_s(0+) = -Q_s
 
-  const xdMax_cm = Math.sqrt((4 * EPS_SI * psiB) / (Q_E * Na));
+  const xdMax_cm = Math.sqrt((4 * EPS_SI * Math.max(1e-6, psiB)) / (Q_E * Na));
+  const nearIntrinsic = psiB < 2 * Vt || eq.ni / Math.max(1, Na) > 0.1;
   const psiDep = psiS > 0 ? Math.min(psiS, 2 * psiB) : 0;
   const xd_cm = psiS > 0 ? Math.sqrt((2 * EPS_SI * psiDep) / (Q_E * Na)) : 0;
   const xd_um = xd_cm * 1e4;
@@ -336,6 +340,8 @@ export function solveMOS(
     Qox_1e10,
     Vt_threshold,
     psiB,
+    phiF: psiB,
+    nearIntrinsic,
     psiS,
     Vox,
     Cox_nFcm2: Cox * 1e9,

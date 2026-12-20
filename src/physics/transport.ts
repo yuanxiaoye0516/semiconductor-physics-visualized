@@ -190,8 +190,8 @@ export function solveTransport(input: TransportInput): TransportProfile {
     psi[i] -= psiMid;
     const eiVal = eq.ei_eV - psi[i]; // E_i = E_i,ref - q * psi
     ei.push(eiVal);
-    ec.push(eiVal + eq.Eg / 2);
-    ev.push(eiVal - eq.Eg / 2);
+    ec.push(eiVal + eq.Eg / 2 - eq.ei_eV);
+    ev.push(eiVal - eq.Eg / 2 - eq.ei_eV);
     efn.push(eiVal + Vt * Math.log(Math.max(Number.MIN_VALUE, nArr[i]) / eq.ni));
     efp.push(eiVal - Vt * Math.log(Math.max(Number.MIN_VALUE, pArr[i]) / eq.ni));
   }

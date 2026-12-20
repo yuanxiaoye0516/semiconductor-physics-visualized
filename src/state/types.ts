@@ -114,4 +114,6 @@ export interface AppState {
   highlightedTarget: string | null;
   showTraceGhost: boolean;
   activeHandlePopover: keyof AppParams | null;
+  reducedMotion?: boolean;
+  subtitlesAlwaysOn?: boolean;
 }

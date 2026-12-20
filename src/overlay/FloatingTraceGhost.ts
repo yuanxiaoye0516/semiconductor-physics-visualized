@@ -7,6 +7,12 @@ import { getRoleColors, getThemeTokens } from '../theme/palette';
  * into the lower-right sky space. Shows the operating point tracing across
  * the curve as the user drags 3D electrode handles, and supports direct dragging.
  */
+export interface TraceGhostLayout {
+  waferBounds: { left: number; right: number; top: number; bottom: number };
+  viewportW: number;
+  viewportH: number;
+}
+
 export class FloatingTraceGhost {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -22,6 +28,8 @@ export class FloatingTraceGhost {
   private fetChartMode: 'output' | 'transfer' = 'output';
   private fetToolbarEl: HTMLElement | null = null;
   private lastSnap: PhysicsSnapshot | null = null;
+  
+  private lastDockPos: { left: number; top: number } | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -50,8 +58,9 @@ export class FloatingTraceGhost {
   private applyDrag(e: PointerEvent): void {
     if (!this.activeParamKey) return;
     const rect = this.canvas.getBoundingClientRect();
-    const padL = this.activePadL;
-    const padR = this.activePadR;
+    const scale = rect.width / (this.lastSnap?.stage === "doping" ? 276 : 256);
+    const padL = this.activePadL*scale;
+    const padR = this.activePadR*scale;
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - padL) / Math.max(20, rect.width - padL - padR)));
     const [x0, x1] = this.activeXRange;
     const rawV = x0 + frac * (x1 - x0);
@@ -101,7 +110,7 @@ export class FloatingTraceGhost {
     padB: number,
     mutedCss: string
   ): void {
-    const fmtTick = (v: number) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : Math.abs(v) >= 10 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(1) : v.toFixed(2));
+    const fmtTick = (v: number) => Math.abs(v)>9999 ? v.toExponential(0) : Math.abs(v)<0.005 ? "0" : (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : Math.abs(v) >= 10 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(1) : v.toFixed(2));
     ctx.save();
     ctx.font = '7.6px system-ui, sans-serif';
     ctx.fillStyle = mutedCss;
@@ -200,7 +209,7 @@ export class FloatingTraceGhost {
     this.activePadL = 38;
     this.activePadR = 12;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(Math.max(1.5,window.devicePixelRatio || 1), 2);
     const w = 276;
     const h = 166;
     if (this.canvas.width !== w * dpr || this.canvas.height !== h * dpr) {
@@ -417,7 +426,24 @@ export class FloatingTraceGhost {
     return true;
   }
 
-  render(snap: PhysicsSnapshot, visible: boolean): boolean {
+  private applyAdaptivePlacement(layout?: TraceGhostLayout): void {
+    const wrap = this.canvas.parentElement;
+    if (!wrap || !layout) return;
+    const vw = layout.viewportW;
+    const vh = layout.viewportH;
+    const wide=vw-layout.waferBounds.right>315 && vw>990;
+    wrap.dataset.dockMode=wide?'right':'top';
+    const width=Math.min(276,Math.max(182,vw*.184),vw-36);
+    wrap.style.width=width+'px';wrap.style.right='auto';wrap.style.bottom='auto';
+    const targetLeft=Math.round(vw-width-Math.min(52,vw*.04));
+    const targetTop=Math.round(wide ? Math.min(vh-220,Math.max(94,vh*.29)) : (vh>650?84:52));
+    if(this.lastDockPos && targetLeft===this.lastDockPos.left && targetTop===this.lastDockPos.top && wrap.style.left) return;
+    this.lastDockPos = { left: targetLeft, top: targetTop };
+    wrap.style.left = `${targetLeft}px`;
+    wrap.style.top = `${targetTop}px`;
+  }
+
+  render(snap: PhysicsSnapshot, visible: boolean, layout?: TraceGhostLayout): boolean {
     this.lastSnap = snap;
     const showForStage = Boolean(
       snap.stage === 'doping' ||
@@ -437,6 +463,7 @@ export class FloatingTraceGhost {
     if (!visible || !showForStage || snap.contact.progress < 0.7) {
       return false;
     }
+    this.applyAdaptivePlacement(layout);
 
     const isFetStage = snap.stage === 'jfet' || snap.stage === 'mesfet' || snap.stage === 'mosfet';
     if (this.fetToolbarEl) {
@@ -454,16 +481,16 @@ export class FloatingTraceGhost {
       return this.renderDopingGhost(snap, visible);
     }
 
-    this.activePadL = 24;
+    this.activePadL = 34;
     this.activePadR = 10;
     this.canvas.style.width = '';
     this.canvas.style.height = '';
 
     const theme = getThemeTokens(snap.photo.lampOn);
     const roles = getRoleColors(snap.photo.lampOn);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = 212;
-    const h = 122;
+    const dpr = Math.min(Math.max(1.5,window.devicePixelRatio || 1), 2);
+    const w = 256;
+    const h = 134;
     if (this.canvas.width !== w * dpr || this.canvas.height !== h * dpr) {
       this.canvas.width = w * dpr;
       this.canvas.height = h * dpr;
@@ -473,7 +500,7 @@ export class FloatingTraceGhost {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const padL = 24;
+    const padL = 34;
     const padR = 10;
     const padT = 18;
     const padB = 16;
@@ -509,20 +536,26 @@ export class FloatingTraceGhost {
       const ty = (y: number) => padT + ph - ((y - y0) / (y1 - y0)) * ph;
 
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.9;
+      ctx.lineWidth = 1.45;
       ctx.beginPath();
       pts.forEach((p, i) => (i === 0 ? ctx.moveTo(tx(p.x), ty(p.y)) : ctx.lineTo(tx(p.x), ty(p.y))));
       ctx.stroke();
 
       const ox = Math.max(padL, Math.min(w - padR, tx(curX)));
       const oy = Math.max(padT, Math.min(padT + ph, ty(curY)));
+      ctx.save();
+      ctx.strokeStyle=color;
+      ctx.setLineDash([2,4]);ctx.globalAlpha=.5;ctx.lineWidth=.85;
+      ctx.beginPath();ctx.moveTo(padL,oy);ctx.lineTo(ox,oy);ctx.lineTo(ox,h-padB);ctx.stroke();
+      ctx.restore();
       ctx.fillStyle = theme.inkCss;
       ctx.beginPath();
-      ctx.arc(ox, oy, 4, 0, Math.PI * 2);
+      ctx.arc(ox, oy, 3, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = theme.inkCss;
       ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
       let cursorX = padL;
       const baseFont = '10.5px system-ui, sans-serif';
       const subFont = '7.8px system-ui, sans-serif';
@@ -558,9 +591,46 @@ export class FloatingTraceGhost {
       this.activeParamKey = 'Eext';
       this.activeXRange = [0, 25000];
       const pts = snap.drift.vdSweep.map((p) => ({ x: p.E_kVcm * 1e3, y: p.vd_1e6cms }));
-      drawCurve(pts, Math.abs(snap.drift.Efield_Vcm), snap.drift.vd_cms / 1e6, roles.field, '漂移速度饱和 |v_n|-|ℰ| (10⁶cm/s vs V/cm)');
-      const maxY = Math.max(snap.drift.vsat_cms / 1e6, ...pts.map((p) => p.y));
-      const ySat = padT + ph - ((snap.drift.vsat_cms / 1e6) / Math.max(1, maxY)) * ph;
+      drawCurve(pts, Math.abs(snap.drift.Efield_Vcm), snap.drift.vd_cms / 1e6, roles.field, '漂移速率 (10⁶ cm/s)  ·  电场 (V/cm)');
+      const ysAll = [...pts.map((p) => p.y), snap.drift.vd_cms / 1e6, snap.drift.vsat_cms / 1e6];
+      const yMinD = Math.min(...pts.map((p) => p.y), 0);
+      const yMaxD = Math.max(1e-3, ...ysAll);
+      const txD = (x: number) => padL + (x / 25000) * pw;
+      const tyD = (y: number) => padT + ph - ((y - yMinD) / Math.max(1e-3, yMaxD - yMinD)) * ph;
+
+      // Dashed weak-field linear tangent v = mu_0 * E
+      const mu0Slope = snap.drift.mu0N / 1e6; // (10^6 cm/s) / (V/cm)
+      const eTanEnd = Math.min(25000, yMaxD / Math.max(1e-9, mu0Slope));
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = roles.donor;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(txD(0), tyD(0));
+      ctx.lineTo(txD(eTanEnd), tyD(mu0Slope * eTanEnd));
+      ctx.stroke();
+      ctx.fillStyle = roles.donor;
+      ctx.font = '8px system-ui, sans-serif';
+      ctx.fillText('μ₀切线', Math.min(w - padR - 26, txD(eTanEnd * 0.62)), Math.max(padT + 9, tyD(mu0Slope * eTanEnd * 0.62) - 3));
+      ctx.restore();
+
+      // Origin-to-operating-point secant line mu_eff
+      const eAbs = Math.abs(snap.drift.Efield_Vcm);
+      if (eAbs > 200) {
+        ctx.save();
+        ctx.strokeStyle = roles.electron;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(txD(0), tyD(0));
+        ctx.lineTo(txD(eAbs), tyD(snap.drift.vd_cms / 1e6));
+        ctx.stroke();
+        ctx.fillStyle = roles.electron;
+        ctx.font = '8px system-ui, sans-serif';
+        ctx.fillText('μ_eff割线', txD(eAbs * 0.5) + 3, Math.min(h - padB - 6, tyD((snap.drift.vd_cms / 1e6) * 0.5) + 9));
+        ctx.restore();
+      }
+
+      const ySat = tyD(snap.drift.vsat_cms / 1e6);
       ctx.save();
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = roles.hole;
@@ -571,7 +641,7 @@ export class FloatingTraceGhost {
       ctx.stroke();
       ctx.restore();
     } else if (snap.stage === 'recombination') {
-      // Unified Stage V transient / spatial curve with NO 0.25 us clamp!
+      // Unified Stage V transient / spatial curve with explicit 1/e (36.8%) height guide
       if (snap.recomb.mode === 'spatial') {
         this.activeParamKey = null;
         this.activeXRange = [0, snap.recomb.xMax_um];
@@ -585,6 +655,18 @@ export class FloatingTraceGhost {
           roles.donor,
           `稳态扩散 Δ${snap.recomb.minoritySymbol}(x) (${snap.recomb.lengthSymbol}=${snap.recomb.L_um.toFixed(0)}μm)`
         );
+        if (pts.length > 0) {
+          const y0 = Math.min(...pts.map((p) => p.y), probeDC);
+          const y1 = Math.max(...pts.map((p) => p.y), probeDC);
+          const yE = padT + ph - (((pts[0].y * Math.exp(-1)) - y0) / Math.max(1e-6, y1 - y0)) * ph;
+          ctx.save();
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = roles.fermi;
+          ctx.beginPath(); ctx.moveTo(padL, yE); ctx.lineTo(w - padR, yE); ctx.stroke();
+          ctx.fillStyle = roles.fermi; ctx.font = '7.8px system-ui, sans-serif';
+          ctx.fillText('36.8% (1/e)', w - padR - 46, Math.max(padT + 9, yE - 3));
+          ctx.restore();
+        }
       } else {
         this.activeParamKey = 'recombTime_us';
         this.activeXRange = [0, snap.recomb.timeMax_us];
@@ -596,6 +678,18 @@ export class FloatingTraceGhost {
           roles.donor,
           `${snap.recomb.lampOn ? '开灯增长' : '关灯衰减'} Δ${snap.recomb.minoritySymbol}(t) (τ=${snap.recomb.tauEff_us.toFixed(2)}μs)`
         );
+        if (!snap.recomb.lampOn && pts.length > 0) {
+          const y0 = Math.min(...pts.map((p) => p.y), snap.recomb.deltaC_live / 1e14);
+          const y1 = Math.max(...pts.map((p) => p.y), snap.recomb.deltaC_live / 1e14);
+          const yE = padT + ph - (((pts[0].y * Math.exp(-1)) - y0) / Math.max(1e-6, y1 - y0)) * ph;
+          ctx.save();
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = roles.fermi;
+          ctx.beginPath(); ctx.moveTo(padL, yE); ctx.lineTo(w - padR, yE); ctx.stroke();
+          ctx.fillStyle = roles.fermi; ctx.font = '7.8px system-ui, sans-serif';
+          ctx.fillText('36.8% (t=τ)', w - padR - 46, Math.max(padT + 9, yE - 3));
+          ctx.restore();
+        }
       }
     } else if (snap.stage === 'solar' && snap.solar) {
       this.activeParamKey = 'Vbias';
@@ -656,14 +750,14 @@ export class FloatingTraceGhost {
       }
     } else if (snap.pn) {
       this.activeParamKey = 'Vbias';
-      const pts = snap.pn.ivSweep.map((p) => ({ x: p.V, y: Math.max(-10, Math.min(80, p.J_mAcm2)) }));
+      const pts = snap.pn.ivSweep.map((p) => ({ x: p.V, y: p.J_mAcm2 }));
       this.activeXRange = [pts[0].x, pts[pts.length - 1].x];
       drawCurve(
         pts,
         snap.pn.V,
-        Math.max(-10, Math.min(80, snap.pn.J_mAcm2)),
+        snap.pn.J_mAcm2,
         roles.electron,
-        snap.pn.includeRG ? 'J-V (肖克利+势垒RG, mA/cm²)' : 'J-V (理想肖克利, mA/cm²)'
+        snap.pn.includeRG ? 'J-V (肖克利+势垒RG, mA/cm²)' : 'J (mA/cm²)    ·    偏压 (V)'
       );
     } else if (snap.ms) {
       this.activeParamKey = 'Vbias';

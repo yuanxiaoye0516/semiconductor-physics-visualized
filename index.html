@@ -16,9 +16,24 @@
       <div id="world-stage" class="world-stage">
         <div id="viewport-3d" class="viewport-3d"></div>
         <svg id="world-svg" class="world-svg"></svg>
+        <svg id="director-overlay-svg" class="director-overlay-svg hidden"></svg>
         <div id="law-continuum" class="law-continuum hidden"></div>
         <div id="world-symbols" class="world-symbols"></div>
         <div id="diegetic-handles" class="diegetic-handles"></div>
+        <div id="band-level-popover" class="band-level-popover hidden"></div>
+        <div id="director-subtitle-wrap" class="director-subtitle-wrap hidden">
+          <div id="director-badge-note" class="director-badge-note hidden"></div>
+          <div id="director-subtitle" class="director-subtitle"></div>
+        </div>
+        <div id="director-takeover-bar" class="director-takeover-bar hidden">
+          <span>已暂停演示，保留了你的实验状态</span>
+          <button id="btn-takeover-resume" type="button" class="tl-btn primary">继续演示</button>
+          <button id="btn-takeover-leave" type="button" class="tl-btn">留在实验</button>
+        </div>
+        <div id="epilogue-actions" class="epilogue-actions hidden">
+          <button id="btn-epilogue-try" type="button" class="welcome-btn primary">回到这块硅，自己试</button>
+          <button id="btn-epilogue-map" type="button" class="welcome-btn">选一幕重看</button>
+        </div>
 
         <!-- Floating Trace Ghost (bottom-right) -->
         <div id="trace-ghost-wrap" class="trace-ghost-wrap">
@@ -75,6 +90,12 @@
                   <input id="slider-probe" type="range" min="-0.95" max="0.95" step="0.01" value="-0.18" />
                 </label>
                 <span id="probe-readout" class="probe-readout"></span>
+                <div class="prefs-row">
+                  <button id="btn-open-map" type="button" class="tl-btn">章节地图</button>
+                  <button id="btn-toggle-reduced" type="button" class="tl-btn">减弱动态</button>
+                  <button id="btn-toggle-subtitles" type="button" class="tl-btn">字幕常显</button>
+                  <button id="btn-replay-hints" type="button" class="tl-btn">重放提示</button>
+                </div>
               </div>
             </details>
           </div>
@@ -92,6 +113,12 @@
               <div id="milestone-dots" class="milestone-dots"></div>
             </div>
             <button id="btn-contact-anim" type="button" class="tl-btn contact-btn hidden">▶ 推拢接触</button>
+            <button id="btn-director-toggle" type="button" class="tl-btn hidden" title="进入或退出演示导览">🎬 演示</button>
+          </div>
+          <div id="pause-meta-footer" class="pause-meta-footer hidden">
+            <button id="btn-try-goal" type="button" class="tl-btn">自己试</button>
+            <button id="btn-why-note" type="button" class="tl-btn">为什么</button>
+            <div id="pause-meta-body" class="pause-meta-body hidden"></div>
           </div>
         </div>
       </div>

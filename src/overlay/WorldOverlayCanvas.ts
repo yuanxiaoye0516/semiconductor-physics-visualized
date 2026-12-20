@@ -5,6 +5,7 @@ import type { AppState } from '../state/types';
 import { getRoleColors, getThemeTokens } from '../theme/palette';
 import { setSvgMathText } from '../utils/richText';
 import type { SiliconWorld3D } from '../world3d/SiliconWorld3D';
+import { BandRulerOverlay, type BandLabelItem } from './BandRulerOverlay';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -35,13 +36,21 @@ function el<K extends keyof SVGElementTagNameMap>(
 export class WorldOverlayCanvas {
   private svg: SVGSVGElement;
   private symbolAnchorProvider: (symbolId: string) => { x: number; y: number } | null;
+  private bandOverlay: BandRulerOverlay;
+  private highlightedRulerIds = new Set<string>();
 
   constructor(
     svg: SVGSVGElement,
-    symbolAnchorProvider: (symbolId: string) => { x: number; y: number } | null
+    symbolAnchorProvider: (symbolId: string) => { x: number; y: number } | null,
+    onBandLevelClick?: (symbolId: string | undefined, item: BandLabelItem) => void
   ) {
     this.svg = svg;
     this.symbolAnchorProvider = symbolAnchorProvider;
+    this.bandOverlay = new BandRulerOverlay(onBandLevelClick);
+  }
+
+  setHighlightedRulers(ids: string[]): void {
+    this.highlightedRulerIds = new Set(ids);
   }
 
   render(
@@ -84,12 +93,22 @@ export class WorldOverlayCanvas {
     const isLaw = state.zoomScale < 0.24;
     const t = state.emergenceT;
 
-    // Smooth zoom-out fade: vectors persist while wafer fades out, dissolving cleanly into the tactile equation
+    // Keep active highlighted rulers/slope visible at calm opacity behind the Law Ring (continuous cognitive anchor!)
     if (isLaw) {
-      this.svg.style.opacity = '0';
+      this.svg.style.opacity = '0.52';
+      this.bandOverlay.renderIntoSvg(
+        this.svg,
+        world,
+        snap,
+        state.lampOn,
+        state.probeU,
+        t,
+        this.highlightedRulerIds,
+        true
+      );
       return;
     }
-    this.svg.style.opacity = state.zoomScale >= 0.34 ? '1' : String(smoothstep(0.23, 0.34, state.zoomScale));
+    this.svg.style.opacity = state.zoomScale >= 0.34 ? '1' : String(0.52 + 0.48 * smoothstep(0.23, 0.34, state.zoomScale));
 
     // 0. Stage I Macro 3D Band-Fork World-Projected Labels, Sub-levels, E-k Curvature & 3-part g(E)×f(E)=N_c
     if (!isLattice && state.stage === 'lattice' && t >= 0.28) {
@@ -621,7 +640,7 @@ export class WorldOverlayCanvas {
       const sL = world.projectToScreen([-dims.halfX * 0.58, 0.2, 0.9]);
       const sR = world.projectToScreen([dims.halfX * 0.58, 0.2, 0.9]);
       const sTop = world.projectToScreen([0, dims.halfY + 1.25, 0.2]);
-      if (sL.visible && sR.visible && vecFade > 0.02) {
+      if (sL.visible && sR.visible && vecFade > 0.02 && !(document.body.classList.contains('screening') && ['dri-2','dri-5'].includes(document.body.dataset.cue??''))) {
         const yE = sL.y - 24;
         const yV = sL.y + 18;
         const eVal = snap.drift.Efield_Vcm;
@@ -765,6 +784,10 @@ export class WorldOverlayCanvas {
           'text-anchor': 'middle',
         });
         tallyTxt.textContent = `真实随机游走(${stats.windowSeconds.toFixed(0)}s窗)：右 ${stats.rightCount} | 左 ${stats.leftCount} · 净 ${diff >= 0 ? `+${diff}` : diff}（均率 ${avgStr}）`;
+        if(document.body.classList.contains('screening')){
+          tallyTxt.setAttribute('data-crossings','');
+          tallyTxt.textContent = '← '+stats.leftCount+'     ·     '+stats.rightCount+' →';
+        }
         this.svg.appendChild(tallyTxt);
       }
     }
@@ -1138,7 +1161,7 @@ export class WorldOverlayCanvas {
       const candidates: { pt: [number, number, number] | null; text: string; color: string; dy: number; op: number }[] = [];
       if (t >= 0.14) candidates.push({ pt: anchors.rho, text: '空间电荷 ρ(x) 与电场 ℰ(x)', color: roles.field, dy: -6, op: smoothstep(0.14, 0.32, t) });
       if (t >= 0.48) candidates.push({ pt: anchors.psi, text: '静电势 ψ(x)', color: roles.fermi, dy: 0, op: smoothstep(0.48, 0.64, t) });
-      if (t >= 0.66 || state.stage === 'bjt') candidates.push({ pt: anchors.ec, text: '能带 E_c(x) / E_v(x)', color: roles.electron, dy: 0, op: state.stage === 'bjt' ? 1 : smoothstep(0.66, 0.84, t) });
+      if (state.stage === 'bjt') candidates.push({ pt: anchors.ec, text: '能带 E_c(x) / E_v(x)', color: roles.electron, dy: 0, op: 1 });
 
       for (const c of candidates) {
         if (!c.pt || c.op < 0.02) continue;
@@ -1157,7 +1180,21 @@ export class WorldOverlayCanvas {
       }
     }
 
-    // 4. Pictographic rise-trails (oracle-bone -> sky symbol) during emergence
+    // 4. Unified World-Projected Band Annotation & Energy Ruler Layer (all devices)
+    if (!isLattice) {
+      this.bandOverlay.renderIntoSvg(
+        this.svg,
+        world,
+        snap,
+        state.lampOn,
+        state.probeU,
+        t,
+        this.highlightedRulerIds,
+        false
+      );
+    }
+
+    // 5. Pictographic rise-trails (oracle-bone -> sky symbol) during emergence
     for (const tr of riseTrails) {
       const roleCol = roles[tr.color as keyof typeof roles] ?? inkColor;
       this.svg.appendChild(

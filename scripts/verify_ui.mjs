@@ -106,7 +106,7 @@ async function main() {
       if (msg.type() === 'error') errors.push(`CONSOLE_ERROR: ${msg.text()}`);
     });
 
-    await page.goto(PREVIEW_URL, { waitUntil: 'networkidle0', timeout: 30000 });
+    await page.goto(`${PREVIEW_URL}/?autostart=free`, { waitUntil: 'networkidle0', timeout: 30000 });
     await sleep(500);
 
     // 0. v8.0 Fresh load defaults to Stage ① ('lattice') and Quick-Diffusion pill jumps to Stage ④ with Eext = 0

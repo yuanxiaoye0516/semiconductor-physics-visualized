@@ -155,10 +155,12 @@ export class AppStore {
     const cfg = getStageConfig(stage);
     const inRing = this.state.zoomScale < 0.32;
     const nextLamp = this.resolveLampForStage(stage);
+    // Chapter entry loads a clean, explicit sample without leaking unrelated bias from the prior chapter.
+    const cleanParams: AppParams = { ...INITIAL_PARAMS, ...cfg.defaults };
     this.state = {
       ...this.state,
       stage,
-      params: { ...this.state.params, ...cfg.defaults },
+      params: cleanParams,
       lampOn: nextLamp,
       contactProgress: inRing ? (contactOverride ?? 1) : (contactOverride ?? cfg.defaultContactProgress),
       deviceGrowth: 1,

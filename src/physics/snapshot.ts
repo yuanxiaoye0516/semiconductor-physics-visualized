@@ -239,13 +239,14 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
   let mosfet: MosfetResult | null = null;
   let spatial: SpatialSlice = buildUniformFlatSlice(eq);
 
-  // Stage I interatomic spacing visual band-gap modulation (exact equilibrium Eg at r = r0 = 1.0)
+  // Stage I interatomic spacing visual band-gap modulation (exact equilibrium Eg & Ei offset at r = r0 = 1.0)
   if (stage === 'lattice' && atomSpacing > 1.01) {
     const splitFactor = Math.max(0.06, Math.pow(1 / atomSpacing, 2.2));
     spatial = {
       ...spatial,
-      ec_eV: spatial.ei_eV.map((ei) => ei + 0.5 * eq.Eg * splitFactor),
-      ev_eV: spatial.ei_eV.map((ei) => ei - 0.5 * eq.Eg * splitFactor),
+      ec_eV: spatial.ei_eV.map((ei) => (ei - eq.ei_eV) + 0.5 * eq.Eg * splitFactor),
+      ev_eV: spatial.ei_eV.map((ei) => (ei - eq.ei_eV) - 0.5 * eq.Eg * splitFactor),
+      ei_eV: spatial.ei_eV.map((ei) => (ei - eq.ei_eV) + eq.ei_eV * splitFactor),
     };
   }
 
@@ -453,8 +454,8 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       rho.push(1.602176634e-19 * params.Nd * Math.max(0, 1 - fet.channelOpenRatio[i]));
       const eiV = -eq.efRelEi - v;
       ei.push(eiV);
-      ec.push(eiV + eq.Eg / 2);
-      ev.push(eiV - eq.Eg / 2);
+      ec.push(eiV + eq.Eg / 2 - eq.ei_eV);
+      ev.push(eiV - eq.Eg / 2 - eq.ei_eV);
       efn.push(-v);
       efp.push(-v);
       nArr.push(params.Nd * Math.max(0.05, fet.channelOpenRatio[i]));
@@ -513,8 +514,8 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       const invRatio = mosfet.qnSheetNorm[i];
       const eiV = eiCh0 * (1 - sdBlend) + eiSd0 * sdBlend - vx;
       ei.push(eiV);
-      ec.push(eiV + eq.Eg / 2);
-      ev.push(eiV - eq.Eg / 2);
+      ec.push(eiV + eq.Eg / 2 - eq.ei_eV);
+      ev.push(eiV - eq.Eg / 2 - eq.ei_eV);
       efn.push(-vx);
       efp.push(0);
       rho.push((1 - sdBlend) * (-1.6e-19 * params.Na * 0.2));
@@ -887,6 +888,13 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
         : `巴丁钉扎 + ${ms?.transportMechanism ?? 'TE'} 输运`,
       detail: '满足 qφ_Bn + qφ_Bp = E_g；按 E_00/k_BT 与势垒共同判别整流/隧穿',
     });
+    if (ms && !ms.depletionApproxValid && ms.Vbi > 1e-4) {
+      badges.push({
+        kind: 'out-of-range',
+        label: '⚠ 接近或超过平带，耗尽近似受限',
+        detail: 'V_bi - V < 2V_t 时不能继续套用标准肖特基耗尽宽度公式',
+      });
+    }
   } else if (stage === 'jfet' || stage === 'mesfet') {
     badges.push({
       kind: 'approximation',
@@ -899,6 +907,13 @@ export function computeSnapshot(state: AppState): PhysicsSnapshot {
       label: '一维泊松-玻尔兹曼 RK4 积分',
       detail: '严格满足 E=-dψ/dy、dE/dy=ρ/ε 与界面电位移连续 ε_oxE_ox = ε_sE_s',
     });
+    if (mos?.nearIntrinsic) {
+      badges.push({
+        kind: 'out-of-range',
+        label: '⚠ 接近本征，φ_F 趋近 0',
+        detail: '当前温度或低掺杂下 p_p0 接近 n_i，传统耗尽阈值判据适用性下降',
+      });
+    }
   } else if (stage === 'mosfet') {
     badges.push({
       kind: 'approximation',

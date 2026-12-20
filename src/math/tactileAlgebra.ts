@@ -9,6 +9,7 @@ export type TactileNode =
       latex: string;
       role?: SemanticColorRole;
       symbolId?: string;
+      semanticKey?: string;
       interactive?: 'source' | 'target';
     }
   | {
@@ -17,6 +18,7 @@ export type TactileNode =
       body: TactileNode[];
       labelLatex: string;
       symbolId?: string;
+      semanticKey?: string;
       interactive?: 'source' | 'target';
     }
   | {
@@ -173,7 +175,7 @@ export const CORE_KNOWLEDGE_BRIDGES: CoreKnowledgeBridge[] = [
 const s = (
   id: string,
   latex: string,
-  opts?: { role?: SemanticColorRole; symbolId?: string; interactive?: 'source' | 'target' }
+  opts?: { role?: SemanticColorRole; symbolId?: string; semanticKey?: string; interactive?: 'source' | 'target' }
 ): TactileNode => ({ kind: 'sym', id, latex, ...opts });
 
 const ub = (
@@ -208,6 +210,13 @@ export const SYMBOL_ORIGIN_STAGE: Partial<Record<string, StageId>> = {
   q_electron: 'lattice',
   q_hole: 'lattice',
   kBT: 'lattice',
+  Ec: 'lattice',
+  Ev: 'lattice',
+  Ei: 'lattice',
+  Ed: 'doping',
+  Ea: 'doping',
+  EFm: 'ms',
+  Evac: 'ms',
   n0: 'doping',
   p0: 'doping',
   n_live: 'recombination',
@@ -1288,7 +1297,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
               s('ex', 'e^{q V_D / k_B T}', { role: 'field', symbolId: 'Vd' }),
             ],
             interaction: { type: 'unfold', sourceId: 'nn0' },
-            conditionWhisper: '热平衡下两侧 $E_F$ 拉平，代入 $n_{N0}\\approx N_D,\\; n_{P0}\\approx n_i^2/N_A$',
+            conditionWhisper: '热平衡下两侧 $E_F$ 相等，代入 $n_{N0}\\approx N_D,\\; n_{P0}\\approx n_i^2/N_A$',
           },
           {
             id: 'pv-2',
@@ -1565,6 +1574,47 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
           },
         ],
       },
+      {
+        id: 'ruler-sub',
+        label: '标尺相减 $V_{bi}=\\phi_{Bn}-V_n$',
+        steps: [
+          {
+            id: 'mrs-1',
+            tokens: [
+              s('qvbi', 'qV_{bi}', { role: 'field', symbolId: 'Vd', semanticKey: 'vbi' }),
+              s('eq', '='),
+              s('qpb', 'q\\phi_{Bn}', { role: 'electron', symbolId: 'phiBn', semanticKey: 'phibn' }),
+              s('mn', '-'),
+              s('qvn', 'qV_n', { role: 'donor', symbolId: 'Ec', semanticKey: 'vn' }),
+            ],
+            interaction: { type: 'eliminate', sourceId: 'qpb', conditionLabel: '两项同除元电荷 q（电势单位 V，能差单位 eV）' },
+            conditionWhisper: '把短尺 $qV_n$（体内导带底到费米能级）从长尺 $q\\phi_{Bn}$（界面势垒）底部减掉，剩余就是硅内部的能带弯曲',
+            liveReadout: (sn) => {
+              const pb = sn.ms?.phiBn ?? 0;
+              const vn = sn.ms?.Vn ?? 0;
+              const vb = sn.ms?.Vbi ?? 0;
+              return `$${pb.toFixed(3)} - ${vn.toFixed(3)} = ${vb.toFixed(3)}\\text{ V}$`;
+            },
+          },
+          {
+            id: 'mrs-2',
+            tokens: [
+              s('vbi2', 'V_{bi}', { role: 'field', symbolId: 'Vd', semanticKey: 'vbi' }),
+              s('eq2', '='),
+              s('pb2', '\\phi_{Bn}', { role: 'electron', symbolId: 'phiBn', semanticKey: 'phibn' }),
+              s('mn2', '-'),
+              s('vn2', 'V_n', { role: 'donor', symbolId: 'Ec', semanticKey: 'vn' }),
+            ],
+            conditionWhisper: '理想无钉扎时 $\\phi_{Bn}=\\phi_m-\\chi$；外加偏压 $V$ 改变的是硅内弯曲 $V_{bi}-V$，界面势垒高度保持不变',
+            liveReadout: (sn) => {
+              const pb = sn.ms?.phiBn ?? 0;
+              const vn = sn.ms?.Vn ?? 0;
+              const bend = sn.ms?.bending_V ?? 0;
+              return `$\\phi_{Bn}=${pb.toFixed(3)}\\text{ V},\\; V_n=${vn.toFixed(3)}\\text{ V},\\; \\text{当前弯曲}=${bend.toFixed(3)}\\text{ V}$`;
+            },
+          },
+        ],
+      },
     ],
   },
 
@@ -1583,7 +1633,7 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
             tokens: [
               s('w', 'w(x)', { role: 'acceptor', symbolId: 'Vp', interactive: 'source' }),
               s('eq', '='),
-              s('rt', '\\sqrt{\\frac{2\\varepsilon_s[V_D - V_{GS} + V(x)]}{q N_D}}', { role: 'field' }),
+              s('rt', '\\sqrt{\\frac{2\\varepsilon_s[V_{bi} - V_{GS} + V(x)]}{q N_D}}', { role: 'field' }),
             ],
             interaction: { type: 'integrate', sourceId: 'w', label: '令耗尽边界触底 w(x) = a 解 V_P0' },
             conditionWhisper: '对称双栅半厚度 $a$（全厚 $2a$，电导系数 $2$）：沟道电压 $V(x)$ 沿源到漏递增，耗尽层呈楔形',

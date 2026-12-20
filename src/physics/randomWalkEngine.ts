@@ -44,15 +44,26 @@ interface CrossingEvent {
   dir: 1 | -1; // +1 = L->R, -1 = R->L
 }
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+export interface RandomWalkCheckpoint {
+  directorTime: number;
+  simTime: number;
+  rngState: number;
+  u: Float32Array;
+  y: Float32Array;
+  z: Float32Array;
+  totalRight: number;
+  totalLeft: number;
+  events: CrossingEvent[];
+  lastConfigKey: string;
+  config: RandomWalkConfig;
+}
+
+function nextMulberry32(state: { s: number }): number {
+  state.s |= 0;
+  state.s = (state.s + 0x6d2b79f5) | 0;
+  let t = Math.imul(state.s ^ (state.s >>> 15), 1 | state.s);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
 export class RandomWalkEngine {
@@ -63,7 +74,8 @@ export class RandomWalkEngine {
   public readonly binCounts12: number[] = new Array(12).fill(0);
 
   private config: RandomWalkConfig;
-  private rng: () => number;
+  private readonly initialSeed: number;
+  private rngBox = { s: 0 };
   private simTime = 0;
   private readonly windowSeconds = 3.0;
   private events: CrossingEvent[] = [];
@@ -80,7 +92,8 @@ export class RandomWalkEngine {
     this.u = new Float32Array(walkerCount);
     this.y = new Float32Array(walkerCount);
     this.z = new Float32Array(walkerCount);
-    this.rng = mulberry32(seed);
+    this.initialSeed = seed >>> 0;
+    this.rngBox.s = this.initialSeed;
     this.timeScaleSecPerSimSec = timeScaleSecPerSimSec;
     this.config = {
       D_cm2s: 28,
@@ -93,6 +106,44 @@ export class RandomWalkEngine {
       domainLengthCm: 40e-4,
     };
     this.resetWalkers();
+  }
+
+  private rng(): number {
+    return nextMulberry32(this.rngBox);
+  }
+
+  public reseed(seed?: number): void {
+    this.rngBox.s = ((seed ?? this.initialSeed) >>> 0);
+  }
+
+  public captureCheckpoint(directorTime: number): RandomWalkCheckpoint {
+    return {
+      directorTime,
+      simTime: this.simTime,
+      rngState: this.rngBox.s,
+      u: new Float32Array(this.u),
+      y: new Float32Array(this.y),
+      z: new Float32Array(this.z),
+      totalRight: this.totalRight,
+      totalLeft: this.totalLeft,
+      events: this.events.map((ev) => ({ t: ev.t, dir: ev.dir })),
+      lastConfigKey: this.lastConfigKey,
+      config: { ...this.config },
+    };
+  }
+
+  public restoreCheckpoint(cp: RandomWalkCheckpoint): void {
+    this.simTime = cp.simTime;
+    this.rngBox.s = cp.rngState >>> 0;
+    this.u.set(cp.u);
+    this.y.set(cp.y);
+    this.z.set(cp.z);
+    this.totalRight = cp.totalRight;
+    this.totalLeft = cp.totalLeft;
+    this.events = cp.events.map((ev) => ({ t: ev.t, dir: ev.dir }));
+    this.lastConfigKey = cp.lastConfigKey;
+    this.config = { ...cp.config };
+    this.rebin();
   }
 
   public updateConfig(next: RandomWalkConfig, forceReset = false): void {

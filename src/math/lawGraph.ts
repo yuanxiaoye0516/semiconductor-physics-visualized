@@ -157,9 +157,9 @@ export const LAW_GRAPHS: Record<StageId, StageLawGraph> = {
       {
         id: 'lat-q3',
         question: '不想硬翻 1.12 eV 高墙，怎么把电子变多？',
-        insight: '掺入微量 5 价磷原子，就能在导带底下仅 0.044 eV 处垫一块极矮的浅能级跳板 E_D！',
+        insight: '掺入微量 5 价磷原子，就会在导带底下方约 0.044 eV 处形成施主浅能级 E_D。',
         focusNodeId: 'ni',
-        wormhole: { targetStage: 'doping', label: '去「② 掺杂与浅能级」看 E_D 跳板' },
+        wormhole: { targetStage: 'doping', label: '去「② 掺杂与浅能级」看 E_D 能级' },
       },
     ],
   },
@@ -752,7 +752,7 @@ export const LAW_GRAPHS: Record<StageId, StageLawGraph> = {
             id: 'phi-band',
             label: '界面能带定义',
             latex: '\\phi_{Bn} = E_c(0^+) - E_{Fm}',
-            note: '高掺杂 N_D 时势垒本身没变矮，只是变薄到电子可以直接穿墙隧穿！',
+            note: '高掺杂 N_D 时势垒宽度变薄，量子隧穿概率显著增大。',
           },
           {
             id: 'phi-vd',
@@ -798,7 +798,7 @@ export const LAW_GRAPHS: Record<StageId, StageLawGraph> = {
       {
         id: 'ms-q1',
         question: '为什么提高 N_D 能把整流肖特基变成欧姆接触？',
-        insight: '势垒高度 φ_Bn 几乎没变，但耗尽层厚度 W ∝ 1/√N_D 变得极薄，电子干脆直接量子隧穿「穿墙」过去。',
+        insight: '势垒高度 φ_Bn 基本保持不变，但耗尽层宽度 W 随掺杂升高明显变薄，电子量子隧穿概率随之增大。',
         focusNodeId: 'jms',
         targetFormId: 'jms-tun',
         wormhole: { targetStage: 'pn', label: '去「⑥ PN 结」对比 W ∝ 1/√N 规律' },

@@ -1,3 +1,4 @@
+import {Interlude} from './director/Interlude';
 import 'katex/dist/katex.min.css';
 import './styles/main.css';
 
@@ -17,6 +18,16 @@ import { AppStore } from './state/store';
 import type { AppState } from './state/types';
 import { getTactileSpec } from './math/tactileAlgebra';
 import { SiliconWorld3D } from './world3d/SiliconWorld3D';
+import { DirectorPlayer } from './director/DirectorPlayer';
+import { renderDirectorOverlaySvg } from './director/DirectorOverlaySvg';
+import { MotionGuide } from './director/MotionGuide';
+import { FocusTrack } from './director/FocusTrack';
+import { evaluateDirectorAt, getChapterScript } from './director/directorScript';
+import type { ChapterId, EvaluatedDirectorFrame } from './director/DirectorTypes';
+import { WelcomeOverlay } from './ui/WelcomeOverlay';
+import { ChapterMapModal } from './ui/ChapterMapModal';
+import { OnboardingHints } from './ui/OnboardingHints';
+import { computeSnapshot } from './physics/snapshot';
 
 function bootstrap(): void {
   const store = new AppStore('lattice');
@@ -59,6 +70,119 @@ function bootstrap(): void {
 
   const ouroborosModal = document.getElementById('ouroboros-modal')!;
   const btnCloseOuroboros = document.getElementById('btn-close-ouroboros')!;
+  const directorOverlaySvg = document.getElementById('director-overlay-svg') as unknown as SVGSVGElement;
+  const bandLevelPopover = document.getElementById('band-level-popover')!;
+  const guide=new MotionGuide();
+  const focusTrack=new FocusTrack();
+  const directorSubtitleWrap = document.getElementById('director-subtitle-wrap')!;
+  const directorBadgeNote = document.getElementById('director-badge-note')!;
+  const directorSubtitle = document.getElementById('director-subtitle')!;
+  const directorTakeoverBar = document.getElementById('director-takeover-bar')!;
+  const btnTakeoverResume = document.getElementById('btn-takeover-resume')!;
+  const btnTakeoverLeave = document.getElementById('btn-takeover-leave')!;
+  const epilogueActions = document.getElementById('epilogue-actions')!;
+  const btnEpilogueTry = document.getElementById('btn-epilogue-try')!;
+  const btnEpilogueMap = document.getElementById('btn-epilogue-map')!;
+  const btnOpenMap = document.getElementById('btn-open-map')!;
+  const btnToggleReduced = document.getElementById('btn-toggle-reduced')!;
+  const btnToggleSubtitles = document.getElementById('btn-toggle-subtitles')!;
+  const btnReplayHints = document.getElementById('btn-replay-hints')!;
+  const btnDirectorToggle = document.getElementById('btn-director-toggle')!;
+  const pauseMetaFooter = document.getElementById('pause-meta-footer')!;
+  const btnTryGoal = document.getElementById('btn-try-goal')!;
+  const btnWhyNote = document.getElementById('btn-why-note')!;
+  const pauseMetaBody = document.getElementById('pause-meta-body')!;
+
+  const director = new DirectorPlayer();
+  const interlude=new Interlude();
+  const hints = new OnboardingHints(document.getElementById('world-stage')!);
+  let subtitlesAlwaysOn = false;
+  window.addEventListener('keydown',e=>{
+    if (!director.isActive() || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.code!=='KeyC' || (e.target as HTMLElement)?.matches('input,textarea,[contenteditable]')) return;
+    btnToggleSubtitles.click();
+  });
+  let reducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  let activeDirectorFrame: EvaluatedDirectorFrame | null = null;
+  let applyingDirectorFrame = false;
+  let expandedMetaMode: 'none' | 'try' | 'why' = 'none';
+  let lastDirectorCueId = '';
+
+  const showBandMeaning = (symbolId: string | undefined, fallbackText?: string) => {
+    hints.complete('level');
+    bandLevelPopover.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'band-level-popover-head';
+    const title = document.createElement('span');
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'tl-btn';
+    closeBtn.textContent = '收起';
+    closeBtn.addEventListener('click', () => bandLevelPopover.classList.add('hidden'));
+    head.append(title, closeBtn);
+    const body = document.createElement('div');
+    if (symbolId) {
+      try {
+        const node = getSymbolNode(symbolId);
+        title.textContent = `${node.nameZh} (${node.unit ?? '无量纲'})`;
+        renderRichText(body, `${node.intuition} 适用范围：${node.validity ?? '见模型说明'}。当前读数：${node.evaluate(store.getSnapshot())}`);
+      } catch {
+        title.textContent = fallbackText ?? symbolId;
+        body.textContent = '当前能级位置由实时物理求解器给出。';
+      }
+    } else {
+      title.textContent = fallbackText ?? '能级标注';
+      body.textContent = '当前能级位置由实时物理求解器给出。';
+    }
+    bandLevelPopover.append(head, body);
+    bandLevelPopover.classList.remove('hidden');
+  };
+
+  // Leave the simulation running while the viewer borrows the camera or a control.
+  let handUntil=0, handDown=false, handCue='';
+  const borrowed=new Map<string,{value:number,base:number}>();
+  let orbitFrom:ReturnType<SiliconWorld3D['getCameraPose']>|null=null;
+  let orbitHeld=false;
+  function clearHand(){
+    handUntil=0;handCue='';borrowed.clear();orbitFrom=null;orbitHeld=false;
+    document.body.classList.remove('exploring','adjusting');
+  }
+  function borrow(key?:string,value?:number,base?:number){
+    if(!director.isPlaying()||applyingDirectorFrame)return;
+    handCue=director.getFrame().cueId;
+    handUntil=performance.now()+1050;
+    if(key==='orbit'){orbitHeld=true;orbitFrom=null}
+    else if(key && value!==undefined && base!==undefined)borrowed.set(key,{value,base:borrowed.get(key)?.base??base});
+  }
+  window.addEventListener('pointerdown',()=>{handDown=true},true);
+  function releaseHand(){handDown=false;if(handCue)handUntil=performance.now()+1100}
+  window.addEventListener('pointerup',releaseHand,true);
+  window.addEventListener('pointercancel',releaseHand,true);
+  window.addEventListener('blur',releaseHand);
+  let hideHandles=0;
+  window.addEventListener('pointermove',()=>{
+    if(!director.isActive())return;
+    document.body.classList.add('show-handles');
+    clearTimeout(hideHandles);
+    hideHandles=window.setTimeout(()=>document.body.classList.remove('show-handles'),2100);
+  },{passive:true});
+  function handWeight(){
+    if(!handCue)return 0;
+    if(handDown)return 1;
+    const a=Math.min(1,Math.max(0,(performance.now()-handUntil)/1250));
+    return 1-a*a*(3-2*a)
+  }
+  const triggerManualTakeover = () => {
+    if (applyingDirectorFrame) return;
+    if (director.isPlaying()) {
+      director.triggerTakeover(store.getState());
+      world3d.setDirectorWalkLocked(false);
+      directorTakeoverBar.classList.remove('hidden');
+      pauseMetaFooter.classList.remove('hidden');
+      btnDirectorToggle.textContent = '退出导览';
+    }
+  };
 
   // 1. Unified 3D World
   const settleForScaleSwitch = (targetZoom: number) => {
@@ -78,12 +202,31 @@ function bootstrap(): void {
   const world3d = new SiliconWorld3D(
     viewport3d,
     store.getSnapshot(),
-    (u) => store.patchState({ probeU: u }, true),
+    (u) => {
+      borrow('probeU',u,store.getState().probeU);
+      hints.complete('handle');
+      store.patchState({ probeU: u }, true);
+    },
     () => {
+      hints.complete('zoom');
       const curZoom = store.getState().zoomScale;
       settleForScaleSwitch(curZoom >= 1.35 ? 0.55 : 1.72);
     },
-    (targetZoom) => settleForScaleSwitch(targetZoom)
+    (targetZoom) => {
+      hints.complete('zoom');
+      settleForScaleSwitch(targetZoom);
+    },
+    (kind) => {
+      if (kind === 'orbit') {
+        hints.complete('orbit');
+        borrow('orbit');
+      } else if (kind === 'zoom') {
+        hints.complete('zoom'); borrow('orbit');
+      } else if (kind === 'probe') {
+        hints.complete('handle');
+        borrow();
+      }
+    }
   );
 
   // 1b. Integrated Ouroboros Ring + Tactile Algebraic Derivation Layer
@@ -151,16 +294,37 @@ function bootstrap(): void {
     (chain) => store.setDivePath(chain)
   );
 
-  // 3. Fullscreen SVG Coaxial Geometric Overlay
-  const worldOverlay = new WorldOverlayCanvas(worldSvg, (symId) => symbolDirector.getAnchorCoord(symId));
+  // 3. Fullscreen SVG Coaxial Geometric Overlay (with unified BandRulerOverlay)
+  const worldOverlay = new WorldOverlayCanvas(
+    worldSvg,
+    (symId) => symbolDirector.getAnchorCoord(symId),
+    (symbolId, item) => showBandMeaning(symbolId, item.text)
+  );
 
   // 4. Diegetic Object-Attached Handles
   const diegeticHandles = new DiegeticHandles(diegeticHandlesEl, {
-    onParamChange: (k, v) => store.updateParam(k, v),
-    onContactChange: (p) => store.setContactProgress(p),
-    onGrowthChange: (g) => store.setDeviceGrowth(g),
-    onStageMutate: (st) => store.evolveToStage(st),
+    onParamChange: (k, v) => {
+      if(typeof v==='number')borrow(k,v,Number(store.getState().params[k]));
+      else triggerManualTakeover();
+      hints.complete('handle');
+      store.updateParam(k, v);
+    },
+    onContactChange: (p) => {
+      triggerManualTakeover();
+      hints.complete('handle');
+      store.setContactProgress(p);
+    },
+    onGrowthChange: (g) => {
+      triggerManualTakeover();
+      store.setDeviceGrowth(g);
+    },
+    onStageMutate: (st) => {
+      director.stop();
+      world3d.setDirectorWalkLocked(false);
+      store.evolveToStage(st);
+    },
     onToggleBalance: () => {
+      triggerManualTakeover();
       const order: ('pure-diffusion' | 'competition' | 'equilibrium')[] = [
         'pure-diffusion',
         'competition',
@@ -171,6 +335,7 @@ function bootstrap(): void {
       store.updateParam('transportMode', next);
     },
     onCycleDoping: () => {
+      triggerManualTakeover();
       const order: ('n' | 'p' | 'compensated' | 'intrinsic')[] = ['n', 'p', 'compensated', 'intrinsic'];
       const cur = store.getState().params.dopingType;
       const next = order[(order.indexOf(cur) + 1) % order.length];
@@ -179,7 +344,7 @@ function bootstrap(): void {
   });
 
   // 5. Borderless Trace Ghost
-  const traceGhost = new FloatingTraceGhost(canvasTraceGhost, (k, v) => store.updateParam(k, v));
+  const traceGhost = new FloatingTraceGhost(canvasTraceGhost, (k,v)=>{if(typeof v==="number")borrow(k,v,Number(store.getState().params[k]));store.updateParam(k,v)});
 
   let contactAnimPlaying = false;
   let lastRenderedStage = '';
@@ -379,9 +544,22 @@ function bootstrap(): void {
       state.lampOn
     );
 
-    const ghostShown = !inLawLayer && traceGhost.render(snap, state.showTraceGhost);
+    const dimsNow = world3d.getDimensions();
+    const ghostShown =
+      !inLawLayer &&
+      traceGhost.render(snap, state.showTraceGhost, {
+        waferBounds: world3d.getWaferScreenBounds(),
+        viewportW: dimsNow.width,
+        viewportH: dimsNow.height,
+      });
     traceGhostWrap.classList.toggle('hidden', !ghostShown);
     traceGhostWrap.classList.toggle('collapsed', !state.showTraceGhost);
+
+    // Pause / Free-mode "自己试" & "为什么" footer (hidden while tour auto-plays or during silent beats)
+    const showPauseMeta = (!director.isActive() || !director.isPlaying()) && !inLawLayer;
+    pauseMetaFooter.classList.toggle('hidden', !showPauseMeta);
+    btnDirectorToggle.classList.remove('hidden');
+    btnDirectorToggle.textContent = director.isActive() ? '退出导览' : '▷ 导览';
   };
 
   store.subscribe(syncDOM);
@@ -391,9 +569,280 @@ function bootstrap(): void {
     if (cutDrawer && cutDrawer.open) cutDrawer.open = false;
   });
 
+  const applyDirectorFrame = (df: EvaluatedDirectorFrame, _forceCameraImmediate = false) => {
+    applyingDirectorFrame = true;
+    const prevStage = store.getState().stage;
+    if (prevStage !== df.stage) {
+      store.setStage(df.stage, df.contactProgress);
+      expandedMetaMode = 'none';
+      pauseMetaBody.classList.add('hidden');
+    }
+    const baseState = store.getState();
+    const nextParams = { ...baseState.params, ...df.params };
+
+    // Live exact drift-diffusion cancelling field in Stage IV beat 5: E = -D_n (dn/dx) / (n * mu_n)
+    if (df.useExactCancelField && df.stage === 'transport') {
+      const probeSnap = computeSnapshot({
+        ...baseState,
+        stage: 'transport',
+        params: { ...nextParams, Eext: 0, transportMode: 'competition', equilibriumBalance: false },
+        probeU: df.probeU,
+      });
+      const nLoc = Math.max(1, probeSnap.probe.n_cm3);
+      const dnDxLoc = probeSnap.probe.dnDx;
+      const DnLoc = probeSnap.transport.Dn;
+      const muLoc = Math.max(1, probeSnap.transport.muN);
+      nextParams.Eext = (-DnLoc * dnDxLoc) / (nLoc * muLoc);
+    }
+
+    let targetTrackIndex: number | null = null;
+    let targetStepIndex: number | null = null;
+    if (df.lawTrackId) {
+      const spec = getTactileSpec(df.stage);
+      const ti = spec.tracks.findIndex((tr) => tr.id === df.lawTrackId);
+      if (ti >= 0) {
+        targetTrackIndex = ti;
+        if (df.lawStepId) {
+          const si = spec.tracks[ti].steps.findIndex((st) => st.id === df.lawStepId);
+          targetStepIndex = si >= 0 ? si : 0;
+        } else {
+          targetStepIndex = 0;
+        }
+      }
+    }
+
+    const cueChanged = df.cueId !== lastDirectorCueId;
+    lastDirectorCueId = df.cueId;
+
+    const patchPayload: Partial<AppState> = {
+      params: nextParams,
+      lampOn: df.lampOn,
+      zoomScale: df.zoomScale,
+      emergenceT: df.emergenceT,
+      emergencePlaying: false,
+      contactProgress: df.contactProgress,
+      deviceGrowth: df.deviceGrowth,
+      probeU: df.probeU,
+      highlightedTarget: df.highlightedTarget,
+      reducedMotion,
+      subtitlesAlwaysOn,
+    };
+    if (cueChanged && targetTrackIndex !== null) {
+      patchPayload.targetTrackIndex = targetTrackIndex;
+      patchPayload.targetStepIndex = targetStepIndex ?? 0;
+    }
+    if(_forceCameraImmediate||handCue!==df.cueId||handWeight()===0)clearHand();
+    const weight=handWeight();
+    if(weight>0){
+      for(const [key,item] of borrowed){
+        if(key==='probeU'){patchPayload.probeU=df.probeU+(item.value-df.probeU)*weight;continue}
+        const target=Number((df.params as Record<string,unknown>)[key]??item.base);
+        const v=key==='Eext'&&df.useExactCancelField?nextParams.Eext:target;
+        if(Number.isFinite(v))Object.assign(nextParams,{[key]:v+(item.value-v)*weight});
+      }
+    }
+    document.body.classList.toggle('exploring',weight>0);
+    store.patchState(patchPayload, true);
+
+    worldOverlay.setHighlightedRulers(df.highlightRulers);
+    world3d.setEntryBondHighlight(df.chapterId === 'prologue' || df.chapterId === 'epilogue');
+
+    if (df.cameraPose && !reducedMotion && !director.isTakenOver()) {
+      if(!orbitHeld) world3d.setCameraPose(df.cameraPose.pos, df.cameraPose.target, true);
+      else if(weight<1){
+        orbitFrom??=world3d.getCameraPose();
+        const mix=(a:number[],b:number[])=>a.map((x,i)=>x+(b[i]-x)*weight) as [number,number,number];
+        world3d.setCameraPose(mix(df.cameraPose.pos,orbitFrom.pos),mix(df.cameraPose.target,orbitFrom.target),true);
+      }
+    }
+
+    // Deterministic RandomWalk checkpoint sync for Stage IV
+    if (df.stage === 'transport') {
+      world3d.setDirectorWalkLocked(true);
+      director.syncRandomWalkAt(
+        world3d.getRandomWalkEngine(),
+        df.chapterId,
+        df.localTimeSec,
+        (simT, _eng, forceReset) => {
+          const simF = evaluateDirectorAt(df.chapterId, simT);
+          const simState = store.getState();
+          const simParams = { ...simState.params, ...simF.params };
+          if (simF.useExactCancelField) {
+            const ps = computeSnapshot({
+              ...simState,
+              stage: 'transport',
+              params: { ...simParams, Eext: 0, transportMode: 'competition', equilibriumBalance: false },
+              probeU: simF.probeU,
+            });
+            simParams.Eext = (-ps.transport.Dn * ps.probe.dnDx) / (Math.max(1, ps.probe.n_cm3) * Math.max(1, ps.transport.muN));
+          }
+          const simSnap = computeSnapshot({
+            ...simState,
+            stage: 'transport',
+            params: simParams,
+            probeU: simF.probeU,
+          });
+          world3d.syncWalkDeterministic(0, simSnap, forceReset);
+        }
+      );
+      world3d.refreshWalkStats();
+    } else {
+      world3d.setDirectorWalkLocked(false);
+    }
+
+    const showSub = (!df.silent && df.subtitle.length > 0) || (subtitlesAlwaysOn && df.subtitle.length > 0);
+    directorSubtitleWrap.classList.toggle('hidden', !showSub && !df.badgeNote);
+    if (directorSubtitle.textContent !== df.subtitle) {
+      directorSubtitle.textContent = df.subtitle;
+      if (!reducedMotion) directorSubtitle.animate([{opacity:0,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:540,easing:'ease-out'});
+    }
+    document.body.dataset.cue=df.cueId;
+    document.body.classList.toggle('law-shot',df.zoomScale<.3);
+    directorSubtitle.classList.toggle('hidden', !showSub);
+    directorBadgeNote.textContent = df.badgeNote ?? '';
+    directorBadgeNote.classList.toggle('hidden', !df.badgeNote);
+
+    epilogueActions.classList.toggle('hidden', !(df.chapterId === 'epilogue' && df.localTimeSec >= 7));
+    directorTakeoverBar.classList.toggle('hidden', !director.isTakenOver());
+
+    const dims = world3d.getDimensions();
+    renderDirectorOverlaySvg(directorOverlaySvg, df.overlayMode, store.getSnapshot(), df.localTimeSec, dims.width, dims.height, df.lampOn);
+    activeDirectorFrame = df;
+    applyingDirectorFrame = false;
+  };
+
+  const chapterMap = new ChapterMapModal(document.body, {
+    onTryStage: (stage) => {
+      welcome.hide();
+      document.body.dataset.welcomeOpen = 'false';
+      director.stop();
+      world3d.setDirectorWalkLocked(false);
+      world3d.setEntryBondHighlight(false);
+      directorSubtitleWrap.classList.add('hidden');
+      directorTakeoverBar.classList.add('hidden');
+      epilogueActions.classList.add('hidden');
+      directorOverlaySvg.classList.add('hidden');
+      store.setStage(stage);
+      store.patchState({ emergenceT: 0.92, emergencePlaying: false });
+      hints.showNext(true);
+    },
+    onWatchChapter: (stage) => {
+      welcome.hide();
+      document.body.dataset.welcomeOpen = 'false';
+      const ch = getChapterScript(stage);
+      const df = director.start(ch.id, 0);
+      applyDirectorFrame(df, true);
+    },
+    onEnterCurrentDirect: () => {
+      welcome.hide();
+      document.body.dataset.welcomeOpen = 'false';
+      world3d.setEntryBondHighlight(false);
+      hints.showNext(true);
+    },
+  });
+
+  const welcome = new WelcomeOverlay(document.body, {
+    onStartTour: (chId, tSec) => {
+      document.body.dataset.welcomeOpen = 'false';
+      hints.hide();
+      const df = director.start(chId, tSec);
+      applyDirectorFrame(df, true);
+    },
+    onOpenChapterMap: () => {
+      chapterMap.show();
+    },
+    onEnterFreeDirect: () => {
+      document.body.dataset.welcomeOpen = 'false';
+      world3d.setEntryBondHighlight(false);
+      store.setStage('lattice');
+      store.patchState({ zoomScale: 0.55, emergenceT: 0.94, emergencePlaying: false });
+      hints.showNext(true);
+    },
+  });
+
+  btnTakeoverResume.addEventListener('click', () => {
+    const df = director.resumeFromTakeover();
+    directorTakeoverBar.classList.add('hidden');
+    applyDirectorFrame(df, false);
+  });
+  btnTakeoverLeave.addEventListener('click', () => {
+    const saved = director.leaveInExperiment();
+    world3d.setDirectorWalkLocked(false);
+    directorTakeoverBar.classList.add('hidden');
+    directorSubtitleWrap.classList.add('hidden');
+    directorOverlaySvg.classList.add('hidden');
+    if (saved) store.patchState({ params: saved.params, probeU: saved.probeU, lampOn: saved.lampOn });
+    hints.showNext(true);
+  });
+  btnEpilogueTry.addEventListener('click', () => {
+    director.stop();
+    epilogueActions.classList.add('hidden');
+    directorSubtitleWrap.classList.add('hidden');
+    world3d.setEntryBondHighlight(false);
+    store.setStage('lattice');
+    store.patchState({ zoomScale: 1.72, emergenceT: 0.5, emergencePlaying: false });
+  });
+  btnEpilogueMap.addEventListener('click', () => {
+    director.stop();
+    epilogueActions.classList.add('hidden');
+    chapterMap.show();
+  });
+
+  btnOpenMap.addEventListener('click', () => chapterMap.show());
+  btnToggleReduced.classList.toggle('active', reducedMotion);
+  btnToggleReduced.addEventListener('click', () => {
+    reducedMotion = !reducedMotion;
+    btnToggleReduced.classList.toggle('active', reducedMotion);
+    store.patchState({ reducedMotion });
+  });
+  btnToggleSubtitles.addEventListener('click', () => {
+    subtitlesAlwaysOn = !subtitlesAlwaysOn;
+    btnToggleSubtitles.textContent='完整解说 · C';
+  btnToggleSubtitles.classList.toggle('active', subtitlesAlwaysOn);
+    store.patchState({ subtitlesAlwaysOn });
+  });
+  btnReplayHints.addEventListener('click', () => hints.replay());
+  btnDirectorToggle.addEventListener('click', () => {
+    if (director.isActive()) {
+      director.stop();
+      world3d.setDirectorWalkLocked(false);
+      directorSubtitleWrap.classList.add('hidden');
+      directorTakeoverBar.classList.add('hidden');
+      epilogueActions.classList.add('hidden');
+      directorOverlaySvg.classList.add('hidden');
+      worldOverlay.setHighlightedRulers([]);
+    } else {
+      const df = director.start(store.getState().stage as ChapterId, 0);
+      applyDirectorFrame(df, true);
+    }
+  });
+
+  const renderPauseMeta = () => {
+    const cfg = getStageConfig(store.getState().stage);
+    btnTryGoal.classList.toggle('active', expandedMetaMode === 'try');
+    btnWhyNote.classList.toggle('active', expandedMetaMode === 'why');
+    if (expandedMetaMode === 'none') {
+      pauseMetaBody.classList.add('hidden');
+      return;
+    }
+    pauseMetaBody.classList.remove('hidden');
+    pauseMetaBody.textContent = expandedMetaMode === 'try' ? `自己试：${cfg.tryGoal}` : `为什么：${cfg.whyNote}`;
+  };
+  btnTryGoal.addEventListener('click', () => {
+    expandedMetaMode = expandedMetaMode === 'try' ? 'none' : 'try';
+    renderPauseMeta();
+  });
+  btnWhyNote.addEventListener('click', () => {
+    expandedMetaMode = expandedMetaMode === 'why' ? 'none' : 'why';
+    renderPauseMeta();
+  });
+
   // Wire HUD listeners
   sliderZcut.addEventListener('input', () => store.patchState({ zCut: parseFloat(sliderZcut.value) }));
-  sliderProbe.addEventListener('input', () => store.patchState({ probeU: parseFloat(sliderProbe.value) }, true));
+  sliderProbe.addEventListener('input', () => {
+    triggerManualTakeover();
+    store.patchState({ probeU: parseFloat(sliderProbe.value) }, true);
+  });
   btnEndoscope.addEventListener('click', () => {
     settleForScaleSwitch(1.72);
   });
@@ -407,9 +856,16 @@ function bootstrap(): void {
   btnLamp.addEventListener('click', () => store.toggleLamp());
 
   sliderEmergence.addEventListener('input', () => {
+    hints.complete('timeline');
+    triggerManualTakeover();
     store.patchState({ emergenceT: parseFloat(sliderEmergence.value), emergencePlaying: false });
   });
   btnPlay.addEventListener('click', () => {
+    if (director.isActive()) {
+      director.togglePlay();
+      directorTakeoverBar.classList.toggle('hidden', !director.isTakenOver());
+      return;
+    }
     const st = store.getState();
     if (st.emergencePlaying && st.emergenceSpeed > 0) {
       store.patchState({ emergencePlaying: false });
@@ -457,11 +913,25 @@ function bootstrap(): void {
     if (e.target === ouroborosModal) ouroborosModal.classList.add('hidden');
   });
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (strictly guard text/input controls!)
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement) return;
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLSelectElement ||
+      (e.target as HTMLElement | null)?.isContentEditable
+    ) {
+      return;
+    }
     if (e.code === 'Escape') {
-      if (!ouroborosModal.classList.contains('hidden')) {
+      if (!bandLevelPopover.classList.contains('hidden')) {
+        bandLevelPopover.classList.add('hidden');
+      } else if (chapterMap.isVisible()) {
+        chapterMap.hide();
+      } else if (expandedMetaMode !== 'none') {
+        expandedMetaMode = 'none';
+        renderPauseMeta();
+      } else if (!ouroborosModal.classList.contains('hidden')) {
         ouroborosModal.classList.add('hidden');
       } else if (store.getState().diveStack.length > 0) {
         store.popDive();
@@ -470,17 +940,40 @@ function bootstrap(): void {
       e.preventDefault();
       btnPlay.click();
     } else if (e.code === 'ArrowRight') {
-      store.patchState({ emergenceT: Math.min(1, store.getState().emergenceT + 0.05), emergencePlaying: false });
+      if (director.isActive()) {
+        applyDirectorFrame(director.stepCue(1), false);
+      } else {
+        store.patchState({ emergenceT: Math.min(1, store.getState().emergenceT + 0.05), emergencePlaying: false });
+      }
     } else if (e.code === 'ArrowLeft') {
-      store.patchState({ emergenceT: Math.max(0, store.getState().emergenceT - 0.05), emergencePlaying: false });
+      if (director.isActive()) {
+        applyDirectorFrame(director.stepCue(-1), false);
+      } else {
+        store.patchState({ emergenceT: Math.max(0, store.getState().emergenceT - 0.05), emergencePlaying: false });
+      }
     }
   });
 
   // Continuous Coaxial Frame Loop (keeps SVG vectors, floating symbols & diegetic handles glued to 3D camera!)
   let prevTs = performance.now();
   const frame = (now: number) => {
+    document.body.classList.toggle('screening',director.isActive() && !director.isTakenOver());
+    document.body.classList.toggle('rolling',director.isPlaying());
     const dt = Math.min(0.05, Math.max(0.001, (now - prevTs) / 1000));
     prevTs = now;
+
+    if (director.isPlaying()) {
+      const weight=handWeight();
+      let advance=dt*1.2*interlude.pace(reducedMotion)*(1-.94*weight);
+      if(weight>0 && activeDirectorFrame){
+        const nowFrame=activeDirectorFrame;
+        const end=getChapterScript(nowFrame.chapterId).cues.find(c=>c.id===nowFrame.cueId)?.endSec;
+        if(end)advance=Math.min(advance,Math.max(0,(end-nowFrame.localTimeSec)*.06));
+      }
+      const ticked = director.tick(advance);
+      applyDirectorFrame(ticked.frame, ticked.chapterChanged);
+    }
+
     const st = store.getState();
 
     if (st.emergencePlaying) {
@@ -533,18 +1026,107 @@ function bootstrap(): void {
     const latest = store.getState();
     const snap = store.getSnapshot();
     const dims = world3d.getDimensions();
+    if (activeDirectorFrame && director.isActive()) {
+      renderDirectorOverlaySvg(directorOverlaySvg, activeDirectorFrame.overlayMode, snap, activeDirectorFrame.localTimeSec, dims.width, dims.height, latest.lampOn);
+    }
     symbolDirector.render(world3d, latest, snap);
     const riseTrails = symbolDirector.getRiseTrails(world3d, snap, latest.emergenceT);
     worldOverlay.render(world3d, latest, snap, riseTrails);
     lawLayer.render(latest, snap, dims.width, dims.height);
     diegeticHandles.render(world3d, latest, snap, () => store.getState());
 
+    if(activeDirectorFrame && director.isActive() && !director.isTakenOver()){
+      const adjusting=borrowed.size>0 && handWeight()>.08;
+      interlude.render(activeDirectorFrame,dt,director.isPlaying(),reducedMotion,!!handCue);
+      guide.draw(world3d,activeDirectorFrame,snap,reducedMotion,adjusting);
+      document.body.classList.toggle('adjusting',adjusting);
+      focusTrack.draw(world3d,activeDirectorFrame,subtitlesAlwaysOn,reducedMotion,!director.isPlaying());
+    }else {interlude.clear();focusTrack.clear();guide.clear();if(handCue)clearHand()}
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
 
-  // Read-only test inspection hook
-  (window as unknown as { __APP_STORE__?: AppStore }).__APP_STORE__ = store;
+  // URL query bypass for automated verification & deep links
+  const qs = new URLSearchParams(window.location.search);
+  const autoTour = qs.get('tour') === '1';
+  const autoFree = qs.get('autostart') === 'free' || qs.get('test') === '1';
+  const stageParam = qs.get('stage') as AppState['stage'] | null;
+  if (autoTour) {
+    document.body.dataset.welcomeOpen = 'false';
+    const ch = (qs.get('chapter') as ChapterId | null) ?? 'prologue';
+    const tSec = parseFloat(qs.get('t') ?? '0') || 0;
+    const df = director.start(ch, tSec);
+    applyDirectorFrame(df, true);
+  } else if (autoFree) {
+    document.body.dataset.welcomeOpen = 'false';
+    if (stageParam) store.setStage(stageParam);
+    store.patchState({ emergenceT: 0.94, emergencePlaying: false });
+    world3d.setEntryBondHighlight(false);
+  } else {
+    store.setStage('lattice');
+    store.patchState({ zoomScale: 1.72, emergenceT: 0.1, emergencePlaying: false });
+    world3d.setEntryBondHighlight(true);
+    document.body.dataset.welcomeOpen = 'true';
+    welcome.show();
+  }
+
+  // Test & recording inspection hooks
+  (window as unknown as {
+    __APP_STORE__?: AppStore;
+    __DIRECTOR__?: {
+      start: (ch: ChapterId, t?: number) => void;
+      seek: (ch: ChapterId, t: number) => void;
+      pause: () => void;
+      resume: () => void;
+      takeover: () => void;
+      leave: () => void;
+      getState: () => { active: boolean; playing: boolean; takenOver: boolean; chapterId: ChapterId; localTimeSec: number; subtitle: string };
+      getWalkStats: () => ReturnType<SiliconWorld3D['getCrossingStats']>;
+      setTheme: (lamp: boolean) => void;
+      hideWelcome: () => void;
+    };
+  }).__APP_STORE__ = store;
+  (window as unknown as { __DIRECTOR__?: unknown }).__DIRECTOR__ = {
+    start: (ch: ChapterId, t = 0) => {
+      document.body.dataset.welcomeOpen = 'false';
+      welcome.hide();
+      applyDirectorFrame(director.start(ch, t), true);
+    },
+    seek: (ch: ChapterId, t: number) => {
+      document.body.dataset.welcomeOpen = 'false';
+      welcome.hide();
+      if (!director.isActive()) director.start(ch, t);
+      applyDirectorFrame(director.seek(ch, t), true);
+    },
+    pause: () => director.pause(),
+    resume: () => {
+      director.resume();
+      applyDirectorFrame(director.getFrame(), false);
+    },
+    takeover: () => triggerManualTakeover(),
+    leave: () => btnTakeoverLeave.click(),
+    getState: () => {
+      const f = director.getFrame();
+      return {
+        active: director.isActive(),
+        playing: director.isPlaying(),
+        takenOver: director.isTakenOver(),
+        chapterId: f.chapterId,
+        localTimeSec: f.localTimeSec,
+        subtitle: f.subtitle,
+      };
+    },
+    getWalkStats: () => world3d.getCrossingStats(),
+    setTheme: (lamp: boolean) => {
+      if (director.isPlaying()) director.pause();
+      store.patchState({ lampOn: lamp }, true);
+    },
+    hideWelcome: () => {
+      document.body.dataset.welcomeOpen = 'false';
+      welcome.hide();
+    },
+  };
 }
 
 bootstrap();
+

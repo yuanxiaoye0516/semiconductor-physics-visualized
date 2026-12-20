@@ -96,7 +96,7 @@ export function applyContactTransition(
       } else {
         ecFlat = rightFermiPre + ecRelEfRight;
         evFlat = ecFlat - Eg;
-        eiFlat = ecFlat - Eg / 2;
+        eiFlat = ecFlat - Eg / 2 + eiOffset_eV;
         efFlat = rightFermiPre;
       }
     } else {
