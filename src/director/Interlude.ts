@@ -68,7 +68,8 @@ export class Interlude{
   this.layer.hidden=opacity<=0&&enter>=2.75;
   document.body.classList.toggle('between-scenes',enter<1.6||exit>.55);
   if(this.layer.hidden)return;
-  this.layer.style.backgroundColor='rgba(12,16,21,'+opacity+')';
+  const isLight=document.documentElement.dataset.theme==='light';
+  this.layer.style.backgroundColor=(isLight?'rgba(237,232,223,':'rgba(18,19,22,')+opacity+')';
   const text=this.layer.firstElementChild as HTMLElement;
   text.style.opacity=String(ease(enter/.55)*(1-ease((enter-1.32)/1.43)));
   text.style.transform='translateY('+(-13*ease(enter/2.75))+'px)';
