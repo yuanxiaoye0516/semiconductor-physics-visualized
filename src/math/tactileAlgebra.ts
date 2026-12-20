@@ -1969,6 +1969,25 @@ export const TACTILE_SPECS: Record<StageId, TactileStageSpec> = {
   },
 };
 
+// Additional tracks keep the original derivations and deep links intact.
+TACTILE_SPECS.lattice.tracks.push({id:'band-gap',label:'禁带宽度',steps:[{
+ id:'gap',tokens:[s('eg','E_g',{role:'fermi'}),s('eq','='),s('ec','E_C',{role:'electron'}),s('minus','-'),s('ev','E_V',{role:'hole'})],
+ conditionWhisper:'同一位置的导带底与价带顶，使用同一个能量零点。',
+ liveReadout:sn=>'硅的禁带宽度 '+sn.eq.Eg.toFixed(3)+' eV'
+}]});
+TACTILE_SPECS.pn.tracks.push({id:'band-potential',label:'电势与能带',steps:[{
+ id:'potential',tokens:[s('ec','\\Delta E_C',{role:'electron'}),s('eq','='),s('ev','\\Delta E_V',{role:'hole'}),s('eq2','='),s('charge','-q'),s('psi','\\Delta\\psi',{role:'field'})],
+ conditionWhisper:'均匀材料、恒温、禁带宽度不变。两点按相同顺序相减，q 为正的元电荷。'
+}]});
+TACTILE_SPECS.recombination.tracks.push({id:'light-off',label:'关灯后的衰减',steps:[{
+ id:'relax',tokens:[s('dp','\\Delta p(t)',{role:'hole'}),s('eq','='),s('dp0','\\Delta p(0)',{role:'hole'}),s('exp','e^{-t/\\tau_p}',{role:'fermi'})],
+ conditionWhisper:'n 型硅，均匀小注入，关光后无额外产生，空穴寿命恒定。'
+}]});
+TACTILE_SPECS.solar.tracks.push({id:'split',label:'准费米能级',steps:[{
+ id:'quasi',tokens:[s('fn','E_{Fn}',{role:'electron'}),s('minus','-'),s('fp','E_{Fp}',{role:'hole'}),s('eq','='),s('log','k_BT\\ln\\!\\left(np/n_i^2\\right)')],
+ conditionWhisper:'非简并、局部准平衡。同一点比较两种载流子的准费米能级。'
+}]});
+
 export function getTactileSpec(stage: StageId): TactileStageSpec {
   return TACTILE_SPECS[stage];
 }

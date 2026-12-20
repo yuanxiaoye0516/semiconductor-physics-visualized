@@ -2478,3 +2478,21 @@ body:not(.screening):not([data-welcome-open=true]) #sound-switch{display:none}
   .bands .level,.bands .caliper-span{transition:none}
 }
 
+
+.screening:is([data-cue=dop-5],[data-cue=rec-5],[data-cue=rec-6]) #trace-ghost-wrap{display:none}
+#motion-guide.is-plot{background:radial-gradient(ellipse 66% 52% at center,var(--bg-obsidian) 33%,color-mix(in srgb,var(--bg-obsidian) 95%,transparent) 63%,transparent 100%)}
+#motion-guide.is-plot text{font-size:clamp(12px,1.17vw,19px)}
+.screening:is([data-cue=dri-2],[data-cue=bjt-2],[data-cue=bjt-3],[data-cue=pn-2],[data-cue=pn-5],[data-cue=tr-5],[data-cue=tr-6]) #motion-guide,
+.screening:is([data-cue=dri-3],[data-cue=rec-2]) #director-overlay-svg{
+ background:radial-gradient(ellipse max(240px,35vw) max(140px,21vh) at 50% 51%,color-mix(in srgb,var(--bg-obsidian) 94%,transparent) 12%,color-mix(in srgb,var(--bg-obsidian) 78%,transparent) 52%,transparent 100%)
+}
+.screening:is([data-cue=dri-3],[data-cue=rec-2]) #director-overlay-svg{z-index:22}
+.screening:is([data-cue=dri-3],[data-cue=rec-2]) #director-overlay-svg text{font-size:14px;fill:var(--ink-ivory);paint-order:stroke;stroke:var(--bg-obsidian);stroke-width:3px}
+@media(max-width:640px){#motion-guide.is-plot text{font-size:11px}}
+
+
+.screening[data-cue=rec-2] #director-overlay-svg{
+ --bg-obsidian:#121316;
+ --ink-ivory:#f2eada;
+ background:radial-gradient(ellipse max(300px,54vw) max(210px,44vh) at 50% 48%,rgba(18,19,22,.94) 8%,rgba(18,19,22,.76) 31%,rgba(18,19,22,.38) 68%,rgba(18,19,22,.24) 100%)
+}

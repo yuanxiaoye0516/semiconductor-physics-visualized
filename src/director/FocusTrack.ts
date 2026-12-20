@@ -14,7 +14,7 @@ const script:Record<string,string[]>={
   "B 每个硅原子都和四个邻居共享电子。",
   "U 原子靠近时，原来的能级分裂开来。/许多能级紧挨在一起，就形成了能带。",
   "U 下面是填满电子的价带，上面是空着的导带。",
-  "F 两条带边之间的能量差，叫禁带宽度。",
+  "F 导带底与价带顶的能量差，就是禁带宽度。",
   "B 电子离开后，旁边的电子来补位。/你看，空出来的位置也往前走了。",
   "C 纯硅里，一个电子被激发，就留下一个空穴。"
  ],
@@ -47,7 +47,7 @@ const script:Record<string,string[]>={
  "rec": [
   "C 一束光，让硅里成对地多出电子和空穴。",
   "C 缺陷先后俘获电子和空穴，它们就复合了。",
-  "F 关灯后，只看比原来多出来的那部分。",
+  "F 关灯后，多出来的空穴按指数规律减少。",
   "G 经过一个寿命，多出来的载流子还剩约 37%。",
   "S 让左端一直亮着。/这次，沿着晶体找降到 37% 的位置。",
   "C 到这里的距离，就是扩散长度。"
@@ -55,8 +55,8 @@ const script:Record<string,string[]>={
  "pn": [
   "L 左边的 P 区空穴多，右边的 N 区电子多。",
   "C 接触后，空穴向右扩散，电子向左扩散。/交界处留下的正、负离子，让电场从右指向左。",
-  "U 把沿途的电荷累加起来，电场值先降再升。",
-  "F 电势越高，带负电的电子势能越低。",
+  "U 先由空间电荷求电场，再由电场求电势。",
+  "F 电势升高时，导带底和价带顶一起降低。",
   "R 电子从右边过来，要越过这道势垒。",
   "R 加上正向电压，电子要跨过的高度就降低了。"
  ],
@@ -114,7 +114,7 @@ const script:Record<string,string[]>={
   "C 光生电子和空穴扩散到结区，电场把它们分开。",
   "C 两端短接，电流表有读数，电压却是零。",
   "C 断开导线，电流归零，电压升了起来。",
-  "F 两条准费米能级，分别描述电子和空穴的分布。",
+  "F 光照下，电子和空穴的准费米能级分开了。",
   "G 接入负载。这个矩形越大，输出功率越大。",
   "B 还是最初的那片硅。"
  ],
@@ -146,7 +146,7 @@ export class FocusTrack {
    const ch=getChapterScript(f.chapterId), cue=findCueAt(ch,f.localTimeSec);
    const t=f.localTimeSec-cue.startSec, duration=cue.endSec-cue.startSec;
    const raw=script[f.cueId.split('-')[0]]?.[ch.cues.indexOf(cue)] || '';
-   if(!raw||f.silent){this.clear();return}
+   if(['dop-5','rec-5','rec-6'].includes(f.cueId)||!raw||f.silent){this.clear();return}
    const mode=raw[0],parts=full?[f.subtitle]:raw.slice(2).split('/');
    const beat=duration/parts.length, index=Math.min(parts.length-1,Math.floor(t/beat));
    let text=parts[index]; const time=t-index*beat;

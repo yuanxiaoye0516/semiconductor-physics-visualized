@@ -115,10 +115,10 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
         phase: '式',
         zoomScale: 0.2,
         emergenceT: 0.72,
-        lawTrackId: 'ni-derive',
-        lawStepId: 'l-1',
+        lawTrackId: 'band-gap',
+        lawStepId: 'gap',
         highlightRulers: ['lattice-eg'],
-        subtitle: '两条带边之间的能量差，叫禁带宽度。',
+        subtitle: '导带底与价带顶的能量差，就是禁带宽度。',
       },
       {
         id: 'lat-5',
@@ -211,7 +211,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
         zoomScale: 0.55,
         emergenceT: 0.94,
         params: { dopingType: 'n', Nd: 1e16, Na: 0 },
-        paramRamps: { T: [70, 620] },
+        paramRamps: { T: [50, 720] },
         subtitle: '升温后，越来越多的杂质释放电子。能释放的电子差不多都出来了，曲线慢了下来。再升温，硅本身也开始大量产生电子和空穴。',
       },
       {
@@ -472,9 +472,9 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
         emergenceT: 0.6,
         lampOn: false,
         params: { recombMode: 'transient', tauN_us: 1.0, recombTime_us: 0.2 },
-        lawTrackId: 'inject-relax',
-        lawStepId: 'ri-1',
-        subtitle: '关灯后，只看比原来多出来的那部分。',
+        lawTrackId: 'light-off',
+        lawStepId: 'relax',
+        subtitle: '关灯后，多出来的空穴按指数规律减少。',
       },
       {
         id: 'rec-4',
@@ -507,8 +507,9 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
         phase: '转场',
         zoomScale: 0.55,
         emergenceT: 0.96,
-        lampOn: false,
-        subtitle: '到这里的距离，就是扩散长度。',
+        lampOn: true,
+        params: { recombMode: 'spatial', tauN_us: 1.0 },
+        subtitle: '过剩少子浓度降到左端的约 37% 时，走过的这段距离就是扩散长度。',
       },
     ],
   },
@@ -553,9 +554,9 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
         endSec: 30,
         phase: '晶体',
         zoomScale: 0.5,
-        emergenceT: [0.32, 0.58],
+        emergenceT: [0.32, 0.94],
         contactProgress: 1.0,
-        subtitle: '把沿途的电荷累加起来，电场值先降再升。',
+        subtitle: '先由空间电荷求电场，再由电场求电势。',
       },
       {
         id: 'pn-4',
@@ -563,11 +564,11 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
         endSec: 41,
         phase: '式',
         zoomScale: 0.2,
-        emergenceT: 0.88,
+        emergenceT: 0.94,
         contactProgress: 1.0,
-        lawTrackId: 'poisson-pn',
-        lawStepId: 'pp-1',
-        subtitle: '电势越高，带负电的电子势能越低。',
+        lawTrackId: 'band-potential',
+        lawStepId: 'potential',
+        subtitle: '电势升高时，导带底和价带顶一起降低。',
       },
       {
         id: 'pn-5',
@@ -1180,9 +1181,9 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
         emergenceT: 0.92,
         lampOn: true,
         params: { Vbias: 0.48 },
-        lawTrackId: 'pv-eq',
-        lawStepId: 'sv-1',
-        subtitle: '两条准费米能级，分别描述电子和空穴的分布。',
+        lawTrackId: 'split',
+        lawStepId: 'quasi',
+        subtitle: '光照下，电子和空穴的准费米能级分开了。',
       },
       {
         id: 'sol-5',
@@ -1286,6 +1287,8 @@ export function evaluateDirectorAt(chapterId: ChapterId, localTimeSec: number): 
     }
   }
 
+  // Spend more time on the two steep ends of the temperature sweep.
+  if(cue.id==='dop-5') params.T=u<.28?lerp(50,135,u/.28):u<.65?lerp(135,550,(u-.28)/.37):lerp(550,720,(u-.65)/.35);
   return {
     chapterId: chapter.id,
     chapterTitle: chapter.title,
@@ -1297,7 +1300,7 @@ export function evaluateDirectorAt(chapterId: ChapterId, localTimeSec: number): 
     cueId: cue.id,
     phase: cue.phase,
     zoomScale: cue.zoomScale,
-    emergenceT: evalScalar(cue.emergenceT, u, 0.9),
+    emergenceT: evalScalar(cue.emergenceT, cue.id==='pn-3'?Math.min(1,u/.80):u, 0.9),
     contactProgress: evalScalar(cue.contactProgress, u, chapter.baseContactProgress),
     deviceGrowth: evalScalar(cue.deviceGrowth, u, 1.0),
     probeU: evalScalar(cue.probeU, u, 0),
@@ -1333,7 +1336,7 @@ type Mark=[number,number,number,number,number];
 const marks:Record<string,Mark>={
  'tr-1':[-.65,1.85,9.4,0,.25],'tr-2':[.58,1.48,8.5,-.32,.2],'tr-3':[.06,2.4,10,0,.86],
  'pn-1':[-1.35,2.6,11.6,0,.6],'pn-2':[.14,1.54,9.6,0,.68],'pn-3':[0,1.85,10.8,0,1.16],
- 'pn-5':[.08,1.72,10.7,0,1.12],'pn-6':[.6,2,11,0,.95],
+ 'pn-5':[.08,1.72,9.8,0,1.22],'pn-6':[.6,2,11,0,.95],
  'ms-1':[1.6,2.5,11.9,.2,.8],'ms-2':[.1,1.7,10.7,0,1],
  'ms-3':[1.6,1.58,9.85,1.05,1],'ms-4':[.18,1.48,9.55,0,1],
  'mos-2':[1.4,1.9,11,.72,1],'mos-3':[.24,1.6,10.5,0,1],

@@ -435,7 +435,7 @@ export class EmergingMath3D {
       snap.contact.gapNorm <= 0.001;
     const deviceTopY = stage === 'mos' || stage === 'mosfet' ? this.halfY + 0.44 : this.halfY + 0.08;
     const bandHeightBase = deviceTopY + 0.06;
-    const bandSpanY = isStacked ? 0.72 : 0.86;
+    const bandSpanY = isStacked ? 1.00 : 1.07;
     const psiBaseY = bandHeightBase + bandSpanY + 0.20;
     const psiSpanY = 0.36;
     const eBaseY = psiBaseY + psiSpanY + 0.30;
@@ -612,7 +612,7 @@ export class EmergingMath3D {
     const isStackedStage = stage === 'pn' || stage === 'solar' || stage === 'bjt' || stage === 'ms' || stage === 'mos';
     const deviceTopY = stage === 'mos' || stage === 'mosfet' ? this.halfY + 0.44 : this.halfY + 0.08;
     const bandHeightBase = deviceTopY + 0.06;
-    const bandSpanY = isStackedStage ? 0.72 : 0.86;
+    const bandSpanY = isStackedStage ? 1.00 : 1.07;
     const psiBaseY = bandHeightBase + bandSpanY + 0.20;
     const psiSpanY = 0.36;
     const eBaseY = psiBaseY + psiSpanY + 0.30;

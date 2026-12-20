@@ -33,8 +33,8 @@ export function renderDirectorOverlaySvg(
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   svg.innerHTML = '';
 
-  const roles = getRoleColors(lampOn);
-  const theme = getThemeTokens(lampOn);
+  const roles = getRoleColors(lampOn && mode !== 'recomb-trap');
+  const theme = getThemeTokens(lampOn && mode !== 'recomb-trap');
   const cx = width * 0.5;
   const cy = height * 0.48;
 
@@ -100,12 +100,13 @@ export function renderDirectorOverlaySvg(
     svg.appendChild(el('line', { x1: lx, y1: cy + 52, x2: rx, y2: cy + 52, stroke: roles.hole, 'stroke-width': 2 }));
     svg.appendChild(el('line', { x1: lx + 30, y1: cy, x2: rx - 30, y2: cy, stroke: roles.acceptor, 'stroke-width': 2, 'stroke-dasharray': '6 4' }));
     const lblT = el('text', { x: rx - 18, y: cy + 4, fill: roles.acceptor, 'font-size': 11 });
-    lblT.textContent = 'E_t 复合中心';
-    const phase = (localTimeSec % 4) / 4;
-    const dotY = phase < 0.5 ? cy - 52 + (phase / 0.5) * 52 : cy + ((phase - 0.5) / 0.5) * 52;
-    svg.appendChild(el('circle', { cx: cx, cy: dotY, r: 6, fill: phase < 0.5 ? roles.electron : roles.hole }));
+    lblT.textContent = '复合中心';
+    const phase = ((localTimeSec-10) % 5) / 5;
+    const dotY = cy-52+52*Math.min(1,phase/.32)+52*Math.max(0,Math.min(1,(phase-.55)/.27));
+    if(phase<.82)svg.appendChild(el('circle',{cx,cy:cy+52,r:7,fill:'none',stroke:roles.hole,'stroke-width':2}));
+    if(phase<.82)svg.appendChild(el('circle', { cx, cy: dotY, r: 5, fill: roles.electron }));
     const stepTxt = el('text', { x: cx, y: cy - 64, fill: theme.inkCss, 'font-size': 11, 'text-anchor': 'middle' });
-    stepTxt.textContent = phase < 0.5 ? '① 先俘获导带电子' : '② 再俘获价带空穴（一对消失）';
+    stepTxt.textContent = phase < 0.5 ? '缺陷俘获电子' : '电子填入空穴，发生复合';
     svg.append(lblT, stepTxt);
   } else if (mode === 'mesfet-ghost-outline') {
     // Faint dashed JFET PN-gate outline kept behind MESFET metal gate during swap

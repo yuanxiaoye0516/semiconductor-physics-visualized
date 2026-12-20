@@ -1,3 +1,4 @@
+import {teachingPlot} from './TeachingPlots';
 import type {EvaluatedDirectorFrame} from './DirectorTypes';
 import {getChapterScript,findCueAt} from './directorScript';
 import type {SiliconWorld3D} from '../world3d/SiliconWorld3D';
@@ -37,7 +38,11 @@ export class MotionGuide {
      layers.push(`<g opacity="${phase}"><path d="M${X} ${Y}h${dir*d}m${-dir*7} -4l${dir*7} 4 ${-dir*7} 4" stroke="${color}" fill="none" stroke-width="1.6"/>${beads}<text x="${X+dir*l/2}" y="${Y-12}" fill="${color}">${label}</text></g>`);
    };
    const drift=id==='dri-2' || (adjusting&&id.startsWith('dri-'));
-   if(drift){
+   const plot=['dop-5','rec-5','rec-6'].includes(id);
+   this.svg.classList.toggle('is-plot',plot);
+   if(plot){
+     layers.push(teachingPlot(id,s,w,h,u,reduced));
+   }else if(drift){
      const dir=Math.sign(s.drift.Efield_Vcm);
      if(dir){
        arrow(-dir,dir,-42,teal,'电场 E');
@@ -62,7 +67,7 @@ export class MotionGuide {
       arrow(0,.96,-8,gold,'电子到 N 区',.18,true);arrow(0,-.96,-8,red,'空穴到 P 区',.18);
    }else if(id==='ms-2'&&s.contact.gapNorm===0&&s.contact.progress<1){
       arrow(.62,-.62,0,gold,'电子移向金属',.35,true);
-   }else if(['jf-2','jf-4','me-4','mf-4','mos-1','rec-2','lat-1','dop-1','tr-3'].includes(id)){
+   }else if(['jf-2','jf-4','me-4','mf-4','mos-1','lat-1','dop-1','tr-3'].includes(id)){
       const p=id==='tr-3'?world.getConcCurveWorldPos(f.probeU):f.zoomScale>1.35?world.getEntryBondWorldMid():[halfX*(id.endsWith('-4')?.48:0),0,0] as [number,number,number];
       const pos=world.projectToScreen(p);
       const len=reduced?20:14+10*Math.sin(Math.PI*u);
@@ -72,7 +77,7 @@ export class MotionGuide {
    this.svg.style.display='block';
    const html=layers.join('');
    if(this.old!==html){this.old=html;this.svg.innerHTML=html}
-   this.svg.style.opacity=String(reduced||adjusting?1:Math.max(0,Math.min(1,u*10,(1-u)*10)));
+   this.svg.style.opacity=String(reduced||adjusting?1:id==='rec-5'?Math.min(1,u*8):id==='rec-6'?Math.min(1,(1-u)*8):Math.max(0,Math.min(1,u*10,(1-u)*10)));
    this.svg.setAttribute('viewBox','0 0 '+w+' '+h);
  }
 }

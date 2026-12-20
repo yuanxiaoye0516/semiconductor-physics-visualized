@@ -16,22 +16,70 @@ export class Interlude{
  private enabled=false;
  private chapter?:ChapterId;
  private elapsed=0;
+ private music?:GainNode;
+ private mode=0;
+ private loop=0;
+ private cue='';
+ private tickNote=0;
+ private note(midi:number,offset:number,volume:number,duration:number,attack=.05,music=false){
+  const ctx=this.context;
+  if(!ctx||!this.enabled||document.hidden)return;
+  const t=ctx.currentTime+offset;
+  const osc=ctx.createOscillator(),amp=ctx.createGain();
+  osc.frequency.value=440*2**((midi-69)/12);
+  amp.gain.setValueAtTime(.00001,t);
+  amp.gain.exponentialRampToValueAtTime(volume,t+attack);
+  amp.gain.exponentialRampToValueAtTime(.00001,t+duration);
+  osc.connect(amp).connect(music?this.music!:ctx.destination);osc.start(t);osc.stop(t+duration+.02);
+ }
+ // 8 bars in D, a slow bass pulse and a changing upper voice.
+ private score(){
+  const chords=[[38,45,54,64],[35,42,50,61],[31,38,47,57],[33,40,50,59],
+                [38,45,52,61],[30,37,45,54],[31,38,47,57],[33,40,49,59]];
+  const melody=[69,76,74,0,66,69,73,0,71,69,66,64,62,0,64,69,
+                76,74,73,69,66,0,64,61,62,66,71,69,64,61,62,0];
+  let next=this.context!.currentTime+.12;
+  this.loop=window.setInterval(()=>{
+    if(!this.context||this.mode!==2)return;
+    const now=this.context.currentTime;
+    if(now>next+.2)next=now+.05;
+    while(next<=now+.18){
+      const i=this.tickNote++%32,delay=Math.max(0,next-now);
+      if(i%4===0)chords[i/4].forEach((n,j)=>this.note(n,delay+j*.1,.019-j*.002,6.5,1.1,true));
+      if(melody[i])this.note(melody[i],delay,.012,i%4===0?3.4:2.5,.09,true);
+      next+=.94;
+    }
+  },90);
+ }
+ private async cycle(){
+  this.sound.disabled=true;
+  try{
+    if(this.mode===0){
+      const ctx=this.context??=new AudioContext();
+      await ctx.resume();
+      this.music=ctx.createGain();this.music.connect(ctx.destination);this.tickNote=0;this.mode=2;this.enabled=true;this.play(0);this.score();
+    }else if(this.mode===2){
+      clearInterval(this.loop);this.music?.gain.setTargetAtTime(0,this.context!.currentTime,.08);this.mode=1;
+    }else{
+      this.enabled=false;this.mode=0;await this.context?.close();this.context=undefined;
+    }
+    this.sound.textContent=['♫　声音关','♪　仅音效','♫　音乐与音效'][this.mode];
+    this.sound.setAttribute('aria-pressed',String(this.enabled));
+  }catch{this.sound.textContent='声音不可用'}
+  finally{this.sound.disabled=false}
+ }
+
  constructor(){
   this.layer.id='interlude';this.layer.hidden=true;this.layer.setAttribute('aria-hidden','true');
   this.layer.innerHTML='<div><strong></strong><small></small></div>';
   this.sound.id='sound-switch';this.sound.type='button';
   this.sound.setAttribute('aria-pressed','false');this.sound.textContent='♫　声音关';
-  this.sound.onclick=async()=>{
-   try{
-    const ctx=this.context??=new AudioContext();
-    if(!this.enabled)await ctx.resume();
-    else {await ctx.close();this.context=undefined}
-    this.enabled=!this.enabled;
-    this.sound.textContent=this.enabled?'♫　声音开':'♫　声音关';
-    this.sound.setAttribute('aria-pressed',String(this.enabled));
-    if(this.enabled)this.play(0);
-   }catch{this.sound.textContent='声音不可用'}
-  };
+  this.sound.title='音乐与音效 → 仅音效 → 静音';
+  this.sound.onclick=()=>{void this.cycle()};
+  document.addEventListener('click',e=>{
+    const b=(e.target as Element)?.closest?.('button');
+    if(b && b!==this.sound)this.note(b.matches('[data-element]')?76:69,0,.018,.55,.016);
+  });
   document.body.append(this.layer,this.sound);
  }
  // An original, sparse three-note figure. No samples or external audio.
@@ -53,6 +101,13 @@ export class Interlude{
  clear(){this.layer.hidden=true;this.chapter=undefined;document.body.classList.remove('between-scenes')}
  render(f:EvaluatedDirectorFrame,dt:number,playing:boolean,reduced:boolean,exploring:boolean){
   const id=f.chapterId,t=f.localTimeSec,ch=getChapterScript(id);
+  if(this.cue!==f.cueId){
+    this.cue=f.cueId;
+    if(playing&&t>.15){
+      if(f.lawTrackId){this.note(69,0,.018,1.3);this.note(76,.15,.013,1.55)}
+      else if(f.highlightRulers.length||['rec-5','dop-5','pn-3','dri-2','bjt-2'].includes(f.cueId))this.note(62,0,.021,1.4);
+    }
+  }
   if(this.chapter!==id){
     this.chapter=id;this.elapsed=t<.15?0:4;
     const [symbol,name]=titles[id];
