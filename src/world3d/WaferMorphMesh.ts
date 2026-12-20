@@ -441,7 +441,8 @@ export class WaferMorphMesh {
       mat.color.setHex(roleHex.acceptor);
       mat.emissive.setHex(roleHex.acceptor);
       mat.emissiveIntensity = depEmissive;
-      mat.opacity = 0.26 * macroBodyFade;
+      const wedge = dm === this.depletionWedge || dm === this.bottomDepletionWedge;
+      mat.opacity = (wedge ? 0.49 : 0.32) * macroBodyFade;
     }
 
     const contactSqrt =

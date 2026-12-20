@@ -1988,6 +1988,26 @@ TACTILE_SPECS.solar.tracks.push({id:'split',label:'准费米能级',steps:[{
  conditionWhisper:'非简并、局部准平衡。同一点比较两种载流子的准费米能级。'
 }]});
 
+TACTILE_SPECS.drift.tracks.push({id:'guide-drift',label:'速度与迁移率',steps:[{
+ id:'guide-drift',tokens:[s('t0','v_{d,n}',{role:'electron'}),s('t1','=',{role:'fermi'}),s('t2','-\\mu_n',{role:'field'}),s('t3','\\mathcal E',{role:'donor'})],
+ conditionWhisper:'弱场、均匀材料。迁移率取正值，速度的符号表示方向。'
+}]});
+
+TACTILE_SPECS.mesfet.tracks.push({id:'guide-mesfet',label:'完全耗尽',steps:[{
+ id:'guide-mesfet',tokens:[s('t0','V_{P0}',{role:'electron'}),s('t1','=',{role:'fermi'}),s('t2','\\frac{qN_D}{2\\varepsilon_s}',{role:'field'}),s('t3','a^2',{role:'donor'})],
+ conditionWhisper:'均匀掺杂、单侧耗尽。此处量的是总电势差，包含内建电势。'
+}]});
+
+TACTILE_SPECS.mos.tracks.push({id:'guide-mos',label:'强反型起点',steps:[{
+ id:'guide-mos',tokens:[s('t0','\\psi_s',{role:'electron'}),s('t1','=',{role:'fermi'}),s('t2','2\\psi_B',{role:'field'})],
+ conditionWhisper:'P 型衬底，体费米势取正值。这里的表面势以硅体内为零点。'
+}]});
+
+TACTILE_SPECS.mosfet.tracks.push({id:'guide-mosfet',label:'沟道电荷',steps:[{
+ id:'guide-mosfet',tokens:[s('t0','\\lvert Q_{\\rm inv}(x)\\rvert',{role:'electron'}),s('t1','=',{role:'fermi'}),s('t2','C_{\\rm ox}',{role:'field'}),s('t3','[V_{GS}-V_T-V(x)]',{role:'donor'})],
+ conditionWhisper:'长沟道 N 型 MOSFET，强反型、渐变沟道近似，限夹断点之前。'
+}]});
+
 export function getTactileSpec(stage: StageId): TactileStageSpec {
   return TACTILE_SPECS[stage];
 }

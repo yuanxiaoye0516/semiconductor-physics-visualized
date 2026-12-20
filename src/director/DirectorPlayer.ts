@@ -12,6 +12,8 @@ const STORAGE_KEY = 'semi_tour_progress_v1';
 
 export class DirectorPlayer {
   private active = false;
+  private continuous = false;
+  isContinuous(){ return this.continuous; }
   private playing = false;
   private pausedByTakeover = false;
   private chapterId: ChapterId = 'prologue';
@@ -45,7 +47,9 @@ export class DirectorPlayer {
     return this.savedExperimentCopy;
   }
 
-  start(chapterId: ChapterId = 'prologue', localTimeSec = 0): EvaluatedDirectorFrame {
+  start(chapterId: ChapterId = 'prologue', localTimeSec = 0, continuous = chapterId === 'prologue'): EvaluatedDirectorFrame {
+    this.continuous = continuous;
+    this.savedExperimentCopy = null;
     this.active = true;
     this.playing = true;
     this.pausedByTakeover = false;
@@ -121,6 +125,7 @@ export class DirectorPlayer {
     if (targetIdx >= 0 && targetIdx < ch.cues.length) {
       return this.seek(ch.id, ch.cues[targetIdx].startSec);
     }
+    if (!this.continuous) return this.getFrame();
     const chIdx = CHAPTER_SCRIPTS.findIndex((c) => c.id === ch.id);
     if (delta > 0 && chIdx < CHAPTER_SCRIPTS.length - 1) {
       return this.seek(CHAPTER_SCRIPTS[chIdx + 1].id, 0);
@@ -142,7 +147,7 @@ export class DirectorPlayer {
     let finished = false;
     if (nextT >= ch.durationSec) {
       const chIdx = CHAPTER_SCRIPTS.findIndex((c) => c.id === ch.id);
-      if (chIdx < CHAPTER_SCRIPTS.length - 1) {
+      if (this.continuous && chIdx < CHAPTER_SCRIPTS.length - 1) {
         this.chapterId = CHAPTER_SCRIPTS[chIdx + 1].id;
         this.localTimeSec = nextT - ch.durationSec;
         chapterChanged = true;
@@ -224,6 +229,7 @@ export class DirectorPlayer {
   }
 
   private persistProgress(force: boolean): void {
+    if (!this.continuous) return;
     if (typeof localStorage === 'undefined') return;
     const now = Date.now();
     if (!force && now - this.lastSavedWallMs < 1500) return;

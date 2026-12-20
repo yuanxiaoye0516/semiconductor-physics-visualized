@@ -629,8 +629,8 @@ export class EmergingMath3D {
     const maxRho = Math.max(1e-5, ...snap.spatial.rho_Ccm3.map((v) => Math.abs(v)));
     const rhoGrow = isCascadeStage ? smoothstep(0.10, 0.28, emergenceT) : 1.0;
 
-    const sweepU1 = -1 + 2 * (isCascadeStage ? smoothstep(0.26, 0.52, emergenceT) : 1.0);
-    const sweepU2 = -1 + 2 * (isCascadeStage ? smoothstep(0.48, 0.72, emergenceT) : 1.0);
+    const sweepU1 = -1 + 2 * (isCascadeStage ? (stage === 'pn' ? Math.max(0,Math.min(1,(emergenceT-0.26)/(0.52-0.26))) : smoothstep(0.26, 0.52, emergenceT)) : 1.0);
+    const sweepU2 = -1 + 2 * (isCascadeStage ? (stage === 'pn' ? Math.max(0,Math.min(1,(emergenceT-0.48)/(0.72-0.48))) : smoothstep(0.48, 0.72, emergenceT)) : 1.0);
 
     this.poissonAnchors = { rho: null, efield: null, psi: null, ec: null };
 
@@ -895,7 +895,7 @@ export class EmergingMath3D {
       const efpAttr = this.efLineRight.geometry.attributes.position as THREE.BufferAttribute;
       const psiAttr = this.psiFlipLine.geometry.attributes.position as THREE.BufferAttribute;
 
-      const flipProgress = isCascadeStage ? smoothstep(0.68, 0.88, emergenceT) : 1.0;
+      const flipProgress = isCascadeStage ? (stage === 'pn' ? Math.max(0,Math.min(1,(emergenceT-0.68)/(0.88-0.68))) : smoothstep(0.68, 0.88, emergenceT)) : 1.0;
       const spacingSplit = clamp01((2.2 - snap.atomSpacing) / 1.15);
       const latticeSplitP = smoothstep(0.26, 0.56, emergenceT) * spacingSplit;
       const ecRef0 = mapBandY(interpArr(snap.spatial.ec_eV, 0));

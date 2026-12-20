@@ -627,7 +627,7 @@ function bootstrap(): void {
       reducedMotion,
       subtitlesAlwaysOn,
     };
-    if (cueChanged && targetTrackIndex !== null) {
+    if ((cueChanged || _forceCameraImmediate) && targetTrackIndex !== null) {
       patchPayload.targetTrackIndex = targetTrackIndex;
       patchPayload.targetStepIndex = targetStepIndex ?? 0;
     }
@@ -730,7 +730,7 @@ function bootstrap(): void {
       welcome.hide();
       document.body.dataset.welcomeOpen = 'false';
       const ch = getChapterScript(stage);
-      const df = director.start(ch.id, 0);
+      const df = director.start(ch.id, 0, false);
       applyDirectorFrame(df, true);
     },
     onEnterCurrentDirect: () => {
@@ -745,7 +745,7 @@ function bootstrap(): void {
     onStartTour: (chId, tSec) => {
       document.body.dataset.welcomeOpen = 'false';
       hints.hide();
-      const df = director.start(chId, tSec);
+      const df = director.start(chId, tSec, true);
       applyDirectorFrame(df, true);
     },
     onOpenChapterMap: () => {
@@ -802,15 +802,25 @@ function bootstrap(): void {
     store.patchState({ subtitlesAlwaysOn });
   });
   btnReplayHints.addEventListener('click', () => hints.replay());
-  btnDirectorToggle.addEventListener('click', () => {
-    if (director.isActive()) {
+  const finishGuide = () => {
       director.stop();
+      activeDirectorFrame = null;
+      lastDirectorCueId = '';
+      clearHand();
+      document.body.classList.remove('screening','rolling','adjusting','law-shot');
+      delete document.body.dataset.cue;
+      store.patchState({highlightedTarget:null, emergencePlaying:false});
+      btnDirectorToggle.textContent='▷ 导览';
       world3d.setDirectorWalkLocked(false);
       directorSubtitleWrap.classList.add('hidden');
       directorTakeoverBar.classList.add('hidden');
       epilogueActions.classList.add('hidden');
       directorOverlaySvg.classList.add('hidden');
       worldOverlay.setHighlightedRulers([]);
+  };
+  btnDirectorToggle.addEventListener('click', () => {
+    if (director.isActive()) {
+      finishGuide();
     } else {
       const df = director.start(store.getState().stage as ChapterId, 0);
       applyDirectorFrame(df, true);
@@ -964,7 +974,7 @@ function bootstrap(): void {
 
     if (director.isPlaying()) {
       const weight=handWeight();
-      let advance=dt*1.2*interlude.pace(reducedMotion)*(1-.94*weight);
+      let advance=dt*1.2*interlude.pace(reducedMotion || director.getCurrentChapterId()==='pn')*(1-.94*weight);
       if(weight>0 && activeDirectorFrame){
         const nowFrame=activeDirectorFrame;
         const end=getChapterScript(nowFrame.chapterId).cues.find(c=>c.id===nowFrame.cueId)?.endSec;
@@ -972,6 +982,7 @@ function bootstrap(): void {
       }
       const ticked = director.tick(advance);
       applyDirectorFrame(ticked.frame, ticked.chapterChanged);
+      if (ticked.finished && !director.isContinuous()) finishGuide();
     }
 
     const st = store.getState();
@@ -1037,7 +1048,7 @@ function bootstrap(): void {
 
     if(activeDirectorFrame && director.isActive() && !director.isTakenOver()){
       const adjusting=borrowed.size>0 && handWeight()>.08;
-      interlude.render(activeDirectorFrame,dt,director.isPlaying(),reducedMotion,!!handCue);
+      interlude.render(activeDirectorFrame,dt,director.isPlaying(),reducedMotion,!!handCue,director.isContinuous());
       guide.draw(world3d,activeDirectorFrame,snap,reducedMotion,adjusting);
       document.body.classList.toggle('adjusting',adjusting);
       focusTrack.draw(world3d,activeDirectorFrame,subtitlesAlwaysOn,reducedMotion,!director.isPlaying());

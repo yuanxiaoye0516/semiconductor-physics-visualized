@@ -33,8 +33,8 @@ export function renderDirectorOverlaySvg(
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   svg.innerHTML = '';
 
-  const roles = getRoleColors(lampOn && mode !== 'recomb-trap');
-  const theme = getThemeTokens(lampOn && mode !== 'recomb-trap');
+  const roles = getRoleColors(lampOn);
+  const theme = getThemeTokens(lampOn);
   const cx = width * 0.5;
   const cy = height * 0.48;
 

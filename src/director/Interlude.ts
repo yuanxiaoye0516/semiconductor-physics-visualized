@@ -21,16 +21,37 @@ export class Interlude{
  private loop=0;
  private cue='';
  private tickNote=0;
- private note(midi:number,offset:number,volume:number,duration:number,attack=.05,music=false){
+ private note(midi:number,offset:number,volume:number,duration:number,attack=.016){
   const ctx=this.context;
   if(!ctx||!this.enabled||document.hidden)return;
   const t=ctx.currentTime+offset;
   const osc=ctx.createOscillator(),amp=ctx.createGain();
   osc.frequency.value=440*2**((midi-69)/12);
   amp.gain.setValueAtTime(.00001,t);
-  amp.gain.exponentialRampToValueAtTime(volume,t+attack);
+  amp.gain.exponentialRampToValueAtTime(volume*2.5,t+attack);
   amp.gain.exponentialRampToValueAtTime(.00001,t+duration);
-  osc.connect(amp).connect(music?this.music!:ctx.destination);osc.start(t);osc.stop(t+duration+.02);
+  osc.type="triangle";osc.connect(amp).connect(ctx.destination);osc.start(t);osc.stop(t+duration+.02);
+ }
+ // Bowed strings have their own harmonic spectrum, vibrato and sustained envelope.
+ private bow(midi:number,delay:number,level:number,length:number,lead=false){
+   const ctx=this.context;
+   if(!ctx||!this.music||document.hidden)return;
+   const t=ctx.currentTime+delay,end=t+length;
+   const voice=ctx.createOscillator(),amp=ctx.createGain();
+   const vib=ctx.createOscillator(),depth=ctx.createGain();
+   const harmonics=new Float32Array([0,1,.58,.37,.30,.15,.09,.08,.06,.025,.02]);
+   voice.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(harmonics.length),harmonics));
+   voice.frequency.value=440*2**((midi-69)/12);
+   vib.frequency.value=lead?5.1:4.4;
+   depth.gain.setValueAtTime(0,t);
+   depth.gain.linearRampToValueAtTime(lead?10:4,t+.42);
+   vib.connect(depth).connect(voice.detune);
+   amp.gain.setValueAtTime(0,t);
+   amp.gain.linearRampToValueAtTime(level,t+(lead?.17:.7));
+   amp.gain.linearRampToValueAtTime(level*.75,end-(lead?.34:.8));
+   amp.gain.linearRampToValueAtTime(0,end);
+   voice.connect(amp).connect(this.music);
+   voice.start(t);vib.start(t);voice.stop(end);vib.stop(end);
  }
  // 8 bars in D, a slow bass pulse and a changing upper voice.
  private score(){
@@ -45,8 +66,8 @@ export class Interlude{
     if(now>next+.2)next=now+.05;
     while(next<=now+.18){
       const i=this.tickNote++%32,delay=Math.max(0,next-now);
-      if(i%4===0)chords[i/4].forEach((n,j)=>this.note(n,delay+j*.1,.019-j*.002,6.5,1.1,true));
-      if(melody[i])this.note(melody[i],delay,.012,i%4===0?3.4:2.5,.09,true);
+      if(i%4===0)chords[i/4].forEach((n,j)=>this.bow(n,delay+j*.055,.012-j*.0015,4.22));
+      if(melody[i])this.bow(melody[i],delay,.017,melody[(i+1)%32]?1.11:1.74,true);
       next+=.94;
     }
   },90);
@@ -59,7 +80,7 @@ export class Interlude{
       await ctx.resume();
       this.music=ctx.createGain();this.music.connect(ctx.destination);this.tickNote=0;this.mode=2;this.enabled=true;this.play(0);this.score();
     }else if(this.mode===2){
-      clearInterval(this.loop);this.music?.gain.setTargetAtTime(0,this.context!.currentTime,.08);this.mode=1;
+      clearInterval(this.loop);this.music?.gain.setTargetAtTime(0,this.context!.currentTime,.08);this.mode=1;this.note(76,0,.018,.52);
     }else{
       this.enabled=false;this.mode=0;await this.context?.close();this.context=undefined;
     }
@@ -92,14 +113,14 @@ export class Interlude{
     const osc=ctx.createOscillator(),gain=ctx.createGain();
     osc.frequency.value=146.832*Math.pow(2,(base+step)/12)*partial;
     gain.gain.setValueAtTime(.00001,t);
-    gain.gain.exponentialRampToValueAtTime(.027/(partial*partial),t+.06);
+    gain.gain.exponentialRampToValueAtTime(.048/(partial*partial),t+.06);
     gain.gain.exponentialRampToValueAtTime(.00001,t+3.3/partial);
     osc.connect(gain).connect(ctx.destination);osc.start(t);osc.stop(t+3.4);
    }
   });
  }
  clear(){this.layer.hidden=true;this.chapter=undefined;document.body.classList.remove('between-scenes')}
- render(f:EvaluatedDirectorFrame,dt:number,playing:boolean,reduced:boolean,exploring:boolean){
+ render(f:EvaluatedDirectorFrame,dt:number,playing:boolean,reduced:boolean,exploring:boolean,continuous=true){
   const id=f.chapterId,t=f.localTimeSec,ch=getChapterScript(id);
   if(this.cue!==f.cueId){
     this.cue=f.cueId;
@@ -118,7 +139,7 @@ export class Interlude{
   if(playing)this.elapsed+=dt;
   if(t>2||exploring||!playing)this.elapsed=4;
   const enter=id!=='prologue'&&!reduced?this.elapsed:4;
-  const exit=id!=='epilogue'&&!reduced&&playing&&!exploring?ease(1-(ch.durationSec-t)/1.05):0;
+  const exit=continuous&&id!=='epilogue'&&!reduced&&playing&&!exploring?ease(1-(ch.durationSec-t)/1.05):0;
   const opacity=Math.max(1-ease((enter-.58)/1.55),exit);
   this.layer.hidden=opacity<=0&&enter>=2.75;
   document.body.classList.toggle('between-scenes',enter<1.6||exit>.55);

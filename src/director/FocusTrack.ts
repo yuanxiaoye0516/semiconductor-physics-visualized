@@ -147,7 +147,7 @@ export class FocusTrack {
    const t=f.localTimeSec-cue.startSec, duration=cue.endSec-cue.startSec;
    const raw=script[f.cueId.split('-')[0]]?.[ch.cues.indexOf(cue)] || '';
    if(['dop-5','rec-5','rec-6'].includes(f.cueId)||!raw||f.silent){this.clear();return}
-   const mode=raw[0],parts=full?[f.subtitle]:raw.slice(2).split('/');
+   const mode=raw[0],parts=(full||f.lawTrackId)?[f.subtitle]:raw.slice(2).split('/');
    const beat=duration/parts.length, index=Math.min(parts.length-1,Math.floor(t/beat));
    let text=parts[index]; const time=t-index*beat;
    const {width:w,height:h,halfX}=world.getDimensions();
@@ -204,7 +204,7 @@ export class FocusTrack {
      const radius=law?.27:mode==='R'?.19:mode==='B'?.23:.36;
      const k=Math.round(Math.min(w,h)*radius);
      this.shade.style.background='radial-gradient(ellipse '+Math.round(k*1.6)+'px '+k+'px at '+Math.round(focusX)+'px '+Math.round(focusY)+'px, transparent 34%, var(--bg-obsidian) 148%)';
-     this.shade.style.opacity=String((law?.42:mode==='R'?.47:.29)*smooth(t/.8)*smooth((duration-t)/.7));
+     this.shade.style.opacity=String((law?.42:mode==='R'?.24:.12)*smooth(t/.8)*smooth((duration-t)/.7));
    }else this.shade.style.opacity='0';
    const key=f.cueId+':'+index+':'+full+':'+w;
    const changed=key!==this.key;
