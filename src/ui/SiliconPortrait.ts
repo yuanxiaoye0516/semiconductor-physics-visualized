@@ -77,7 +77,7 @@ export function portrait(root: HTMLElement): () => void {
   let ay = 0;
   let auto = 0;
   let orbitPhase = 0;
-  let stopped = false;
+  let resumeAt = 0;
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   let hits: { x: number; y: number; i: number; d: number }[] = [];
 
@@ -99,7 +99,7 @@ export function portrait(root: HTMLElement): () => void {
           ? '磷多出的电子只需很少的能量，就能进入导带。'
           : b
             ? '硼接受价带中的电子，价带里就留下一个空穴。'
-            : '拖动晶格旋转　·　点原子换元素';
+            : '';
 
     dot.getAnimations().forEach((a) => a.cancel());
     holeMark.getAnimations().forEach((a) => a.cancel());
@@ -161,7 +161,7 @@ export function portrait(root: HTMLElement): () => void {
 
   buttons.forEach((btn, i) => {
     btn.onclick = () => {
-      stopped = true;
+      resumeAt = performance.now()+1450;
       types[selected] = i;
       update();
     };
@@ -185,7 +185,7 @@ export function portrait(root: HTMLElement): () => void {
   canvas.onpointerdown = (e) => {
     if (press || e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
-    stopped = true;
+    resumeAt = performance.now()+1450;
     press = { x: e.clientX, y: e.clientY, a: ax, b: ay, id: e.pointerId, drag: false };
   };
   canvas.onpointermove = (e) => {
@@ -209,6 +209,7 @@ export function portrait(root: HTMLElement): () => void {
     last = -100;
   };
   canvas.onpointercancel = () => {
+    resumeAt = performance.now()+1350;
     press = null;
   };
   canvas.onpointerup = (e) => {
@@ -219,6 +220,7 @@ export function portrait(root: HTMLElement): () => void {
       types[i] = (types[i] + 1) % 3;
       update();
     }
+    resumeAt = performance.now()+1350;
     press = null;
     canvas.style.cursor = 'grab';
   };
@@ -230,6 +232,7 @@ export function portrait(root: HTMLElement): () => void {
     const r = Math.min(2, devicePixelRatio || 1);
     const canvasH = Math.round(h * 0.53);
     const dirty = canvas.width !== Math.round(w * r) || canvas.height !== Math.round(canvasH * r);
+    const stopped = !!press || ms<resumeAt;
     const hasDopant = types.some((t) => t !== 0);
     const animateCarriers = !still.matches && hasDopant;
 
@@ -237,7 +240,7 @@ export function portrait(root: HTMLElement): () => void {
       return;
     }
     const dtMs = last > 0 ? Math.min(70, ms - last) : 16;
-    if (!stopped && !still.matches && last > 0) auto += dtMs * 0.000068;
+    if (!stopped && !still.matches && last > 0) auto += dtMs * 0.00017;
     if (!still.matches && last > 0) orbitPhase += dtMs * 0.0022;
     last = ms;
 

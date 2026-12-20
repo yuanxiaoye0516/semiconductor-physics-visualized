@@ -137,12 +137,12 @@ export class DirectorPlayer {
     return this.getFrame();
   }
 
-  tick(dtSec: number): { frame: EvaluatedDirectorFrame; chapterChanged: boolean; finished: boolean } {
+  tick(dtSec: number, speed=1): { frame: EvaluatedDirectorFrame; chapterChanged: boolean; finished: boolean } {
     if (!this.isPlaying()) {
       return { frame: this.getFrame(), chapterChanged: false, finished: false };
     }
     const ch = getChapterScript(this.chapterId);
-    let nextT = this.localTimeSec + Math.max(0, Math.min(0.1, dtSec)) * this.playbackRate;
+    let nextT = this.localTimeSec + Math.max(0, Math.min(0.1, dtSec)) * this.playbackRate * speed;
     let chapterChanged = false;
     let finished = false;
     if (nextT >= ch.durationSec) {

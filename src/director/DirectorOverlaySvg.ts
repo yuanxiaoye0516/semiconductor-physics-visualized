@@ -38,40 +38,7 @@ export function renderDirectorOverlaySvg(
   const cx = width * 0.5;
   const cy = height * 0.48;
 
-  if (mode === 'prologue-circuit') {
-    const fade = localTimeSec < 5 ? 0.92 : Math.max(0.08, 1 - (localTimeSec - 5) / 4.8);
-    const g = el('g', { opacity: fade.toFixed(2) });
-    // Simple wire loop entering the silicon block + analog ammeter dial
-    const r = Math.min(width, height) * 0.30;
-    g.appendChild(
-      el('path', {
-        d: `M ${cx - r} ${cy} L ${cx - r} ${cy - 92} L ${cx + r} ${cy - 92} L ${cx + r} ${cy}`,
-        fill: 'none',
-        stroke: roles.lattice,
-        'stroke-width': 2.2,
-      })
-    );
-    const dialX = cx;
-    const dialY = cy - 92;
-    g.appendChild(el('circle', { cx: dialX, cy: dialY, r: 28, fill: 'rgba(18,19,22,0.85)', stroke: roles.fermi, 'stroke-width': 1.8 }));
-    // Pointer smoothly deflects from vertical (-90 deg) to +38 deg
-    const deflect = -18 + Math.min(1, localTimeSec / 2.2) * 56;
-    const rad = ((deflect - 90) * Math.PI) / 180;
-    g.appendChild(
-      el('line', {
-        x1: dialX,
-        y1: dialY + 4,
-        x2: dialX + Math.cos(rad) * 20,
-        y2: dialY + 4 + Math.sin(rad) * 20,
-        stroke: roles.electron,
-        'stroke-width': 2.2,
-      })
-    );
-    const lbl = el('text', { x: dialX, y: dialY + 18, fill: roles.fermi, 'font-size': 10, 'text-anchor': 'middle' });
-    lbl.textContent = 'A';
-    g.appendChild(lbl);
-    svg.appendChild(g);
-  } else if (mode === 'drift-trajectory') {
+  if (mode === 'drift-trajectory') {
     // Schematic single-electron parabolic acceleration + sudden scattering deflection
     const pts = [
       [cx + 120, cy - 22],

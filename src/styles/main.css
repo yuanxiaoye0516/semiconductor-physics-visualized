@@ -2494,3 +2494,27 @@ body:not(.screening):not([data-welcome-open=true]) #sound-switch{left:1.5vw;bott
 .screening:is([data-cue=dri-3],[data-cue=rec-2]) #director-overlay-svg text{font-size:15px;fill:var(--ink-ivory);paint-order:stroke;stroke:var(--bg-obsidian);stroke-width:3px}
 @media(max-width:640px){#motion-guide.is-plot text{font-size:11px}}
 @media(prefers-reduced-motion:reduce){#viewport-3d canvas{transition:none}}
+
+body.tour-fast::after{
+ content:'▶▶   3×';position:fixed;top:6vh;right:6vw;pointer-events:none;
+ color:var(--ink-ivory);font:16px Georgia,serif;letter-spacing:.12em;z-index:81
+}
+.screening #viewport-3d {touch-action:none;user-select:none;-webkit-touch-callout:none}
+
+#focus-track.integrated span[data-explain]:not([data-explain=""])::after{
+ background:color-mix(in srgb,var(--bg-obsidian) 83%,transparent);padding:1px 6px;
+}
+@media(max-width:650px){
+ .screening .tactile-stage{width:94vw}
+ .screening .tactile-equation{font-size:clamp(14px,4.25vw,19px);gap:4px;padding-inline:3px;max-width:92vw}
+ .screening .tactile-meta-top{font-size:12px}
+ .screening #focus-track.integrated span[data-explain]::after{max-width:68vw}
+ .screening:is([data-cue=dop-5],[data-cue=rec-5],[data-cue=rec-6]) #viewport-3d{opacity:.16}
+ .screening.rolling .emergence-bar:not(:focus-within){visibility:hidden}
+}
+
+@media(max-width:650px){
+ .screening.rolling:not(.show-handles):not(.exploring) #diegetic-handles .diegetic-handle[data-handle-id]{visibility:hidden;pointer-events:none;opacity:0}
+ .screening.rolling.show-handles .emergence-bar{visibility:visible}
+ .screening.law-shot .tactile-meta-top{font-size:11px;text-align:center}
+}

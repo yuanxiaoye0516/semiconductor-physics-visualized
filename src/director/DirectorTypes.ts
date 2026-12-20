@@ -4,7 +4,6 @@ export type ChapterId = 'prologue' | StageId | 'epilogue';
 
 export type DirectorOverlayMode =
   | 'none'
-  | 'prologue-circuit'
   | 'epilogue-return'
   | 'drift-trajectory'
   | 'recomb-trap'

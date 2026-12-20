@@ -1,3 +1,4 @@
+import type {PhysicsSnapshot} from '../physics/snapshot';
 import {getChapterScript} from './directorScript';
 import type {ChapterId,EvaluatedDirectorFrame} from './DirectorTypes';
 
@@ -20,7 +21,7 @@ export class Interlude{
  private mode=0;
  private loop=0;
  private cue='';
- private tickNote=0;
+
  private note(midi:number,offset:number,volume:number,duration:number,attack=.016){
   const ctx=this.context;
   if(!ctx||!this.enabled||document.hidden)return;
@@ -39,12 +40,12 @@ export class Interlude{
    const t=ctx.currentTime+delay,end=t+length;
    const voice=ctx.createOscillator(),amp=ctx.createGain();
    const vib=ctx.createOscillator(),depth=ctx.createGain();
-   const harmonics=new Float32Array([0,1,.58,.37,.30,.15,.09,.08,.06,.025,.02]);
+   const harmonics=new Float32Array([0,1,.32,.15,.11,.06,.04,.022,.014,.009,.004]);
    voice.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(harmonics.length),harmonics));
    voice.frequency.value=440*2**((midi-69)/12);
    vib.frequency.value=lead?5.1:4.4;
    depth.gain.setValueAtTime(0,t);
-   depth.gain.linearRampToValueAtTime(lead?10:4,t+.42);
+   depth.gain.linearRampToValueAtTime(lead?5:2,t+.42);
    vib.connect(depth).connect(voice.detune);
    amp.gain.setValueAtTime(0,t);
    amp.gain.linearRampToValueAtTime(level,t+(lead?.17:.7));
@@ -53,32 +54,74 @@ export class Interlude{
    voice.connect(amp).connect(this.music);
    voice.start(t);vib.start(t);voice.stop(end);vib.stop(end);
  }
- // 8 bars in D, a slow bass pulse and a changing upper voice.
- private score(){
-  const chords=[[38,45,54,64],[35,42,50,61],[31,38,47,57],[33,40,50,59],
-                [38,45,52,61],[30,37,45,54],[31,38,47,57],[33,40,49,59]];
-  const melody=[69,76,74,0,66,69,73,0,71,69,66,64,62,0,64,69,
-                76,74,73,69,66,0,64,61,62,66,71,69,64,61,62,0];
-  let next=this.context!.currentTime+.12;
-  this.loop=window.setInterval(()=>{
-    if(!this.context||this.mode!==2)return;
-    const now=this.context.currentTime;
-    if(now>next+.2)next=now+.05;
-    while(next<=now+.18){
-      const i=this.tickNote++%32,delay=Math.max(0,next-now);
-      if(i%4===0)chords[i/4].forEach((n,j)=>this.bow(n,delay+j*.055,.012-j*.0015,4.22));
-      if(melody[i])this.bow(melody[i],delay,.017,melody[(i+1)%32]?1.11:1.74,true);
-      next+=.94;
-    }
-  },90);
+ // Map both band edges onto a common pentatonic scale. The zero of
+ // energy is arbitrary, so pitch follows spatial differences, not offsets.
+ private bands?:PhysicsSnapshot;
+ private lastPitch=0;
+ private lastStage='';
+ private phrase=0;
+ private pulse=0;
+ private musicPaused=false;
+ followBands(s:PhysicsSnapshot,paused:boolean){
+   this.bands=s;
+   this.musicPaused=paused;
  }
+ private score(){
+  let next=this.context!.currentTime+.1;
+  this.lastStage='';this.lastPitch=0;this.phrase=0;
+  this.loop=window.setInterval(()=>{
+    const s=this.bands,ctx=this.context;
+    if(!ctx||!s||this.mode!==2||document.hidden||this.musicPaused)return;
+    const now=ctx.currentTime;
+    if(now<next-.09)return;
+    if(next<now)next=now+.03;
+    const {ec_eV:ec,ev_eV:ev}=s.spatial;
+    if(!ec.length||ev.length!==ec.length)return;
+    const stage=this.chapter??s.stage;
+    const index=Math.max(0,Object.keys(titles).indexOf(stage));
+    if(stage!==this.lastStage){
+      this.lastStage=stage;this.pulse=0;this.phrase++;
+    }
+    const length=9+(index%4)*2;
+    const i=this.pulse++;
+    const u=i/(length-1);
+    const j=Math.round(u*(ec.length-1));
+    const scale=[0,2,4,7,9];
+    const pitch=(n:number)=>50+12*Math.floor(n/5)+scale[(n%5+5)%5];
+    const root=[0,2,1,4,0,3,2,1,3,0,4,2,0,1,0][index]??0;
+    const chord=root+[0,-2,1,-1,2][(this.phrase+index)%5];
+    const delta=ec[j]-ec[0],lower=ev[j]-ev[0];
+    const degree=(d:number)=>Math.round(5*Math.tanh((Number.isFinite(d)?d:0)*1.55));
+    const d=degree(delta),bend=degree(lower);
+    const rhythm=[.76,1.12,.58,.85,1.36,.72,.64];
+    const beat=rhythm[(i+index+this.phrase*2)%rhythm.length];
+    const offset=next-now;
+    // Flat regions sustain and leave rests. Bends articulate the melody.
+    const note=pitch(chord+5+d);
+    if(i===0||note!==this.lastPitch||i===Math.floor(length/2)){
+      this.bow(note,offset,.019,beat+1.28,true);
+      this.lastPitch=note;
+    }
+    if(i%4===0){
+      this.bow(pitch(chord-5+bend),offset,.016,3.72);
+      this.bow(pitch(chord-2+bend),offset+.13,.008,3.31);
+    }
+    if(i%3===1&&i!==length-1){
+      const passing=[0,2,3,5,3,2][(this.phrase+i+index)%6];
+      this.bow(pitch(chord+passing+bend),offset+.12,.009,1.66,true);
+    }
+    next+=beat;
+    if(this.pulse>=length){this.pulse=0;this.phrase++;next+=.38}
+  },65);
+ }
+
  private async cycle(){
   this.sound.disabled=true;
   try{
     if(this.mode===0){
       const ctx=this.context??=new AudioContext();
       await ctx.resume();
-      this.music=ctx.createGain();this.music.connect(ctx.destination);this.tickNote=0;this.mode=2;this.enabled=true;this.play(0);this.score();
+      this.music=ctx.createGain();this.music.connect(ctx.destination);this.mode=2;this.enabled=true;this.play(0);this.score();
     }else if(this.mode===2){
       clearInterval(this.loop);this.music?.gain.setTargetAtTime(0,this.context!.currentTime,.08);this.mode=1;this.note(76,0,.018,.52);
     }else{
@@ -125,7 +168,9 @@ export class Interlude{
   if(this.cue!==f.cueId){
     this.cue=f.cueId;
     if(playing&&t>.15){
-      if(f.lawTrackId){this.note(69,0,.018,1.3);this.note(76,.15,.013,1.55)}
+      if(f.lawTrackId){
+        if(!f.cueId.includes('~')){this.note(69,0,.014,1);this.note(76,.15,.010,1.1)}
+      }
       else if(f.highlightRulers.length||['rec-5','dop-5','pn-3','dri-2','bjt-2'].includes(f.cueId))this.note(62,0,.021,1.4);
     }
   }

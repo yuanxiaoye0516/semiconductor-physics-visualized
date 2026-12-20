@@ -6,8 +6,8 @@ import type { SiliconWorld3D } from '../world3d/SiliconWorld3D';
 // Codes are local to this film. Slash separates successive observations.
 const script:Record<string,string[]>={
  "pro": [
-  "C 合上开关，电路里就有了电流。",
-  "B 沿着导线，看看硅里面有什么。",
+  "C 一块硅里有这么多电子，为什么能导电的却很少？",
+  "B 靠近看。相邻的硅原子之间，电子在做什么？",
   ""
  ],
  "lat": [
@@ -145,7 +145,7 @@ export class FocusTrack {
  draw(world:SiliconWorld3D,f:EvaluatedDirectorFrame,full:boolean,reduced:boolean,paused:boolean){
    const ch=getChapterScript(f.chapterId), cue=findCueAt(ch,f.localTimeSec);
    const t=f.localTimeSec-cue.startSec, duration=cue.endSec-cue.startSec;
-   const raw=script[f.cueId.split('-')[0]]?.[ch.cues.indexOf(cue)] || '';
+   const raw=f.lawTrackId?'F '+f.subtitle:script[f.cueId.split('-')[0]]?.[ch.cues.filter(c=>!c.id.includes('~')).indexOf(cue)] || '';
    if(['dop-5','rec-5','rec-6'].includes(f.cueId)||!raw||f.silent){this.clear();return}
    const mode=raw[0],parts=(full||f.lawTrackId)?[f.subtitle]:raw.slice(2).split('/');
    const beat=duration/parts.length, index=Math.min(parts.length-1,Math.floor(t/beat));
@@ -227,7 +227,8 @@ export class FocusTrack {
    if(ruler && !law && !full){
      ty=clamp(y,66,h-72);
    }else if(ruler && full){ty=clamp(b.top-26,80,h*.24)}
-   const offset=inline?(x+this.size+25>w*.92?-1:1)*(this.size/2+15):0;
+   if(inline && w<650)ty=clamp(Math.min(b.top-142,y-70),88,h*.26);
+   const offset=inline && w>=650?(x+this.size+25>w*.92?-1:1)*(this.size/2+15):0;
    const tx=clamp(x+offset,18+this.size/2,w-18-this.size/2);
    const k=changed||paused||reduced?1:.18;
    this.left+=(tx-this.left)*k;this.top+=(ty-this.top)*k;
@@ -239,7 +240,7 @@ export class FocusTrack {
    const dist=Math.hypot(dx,dy);
    const gap=this.phrase.offsetHeight*.5+6;
    const len=Math.min(52,dist-gap-3);
-   this.line.hidden=inline||law||len<8||Math.abs(dx)>90||!!chart;
+   this.line.hidden=(inline&&w>=650)||law||len<8||Math.abs(dx)>90||!!chart;
    if(!this.line.hidden){
      this.line.style.width=len+'px';
      this.line.style.transform='rotate('+Math.atan2(dy,dx)+'rad) translateX('+gap+'px) scaleX('+fade+')';

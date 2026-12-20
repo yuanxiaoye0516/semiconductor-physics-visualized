@@ -8,6 +8,8 @@ export function teachingPlot(id:string,s:PhysicsSnapshot,w:number,h:number,u:num
  const label=(x:number,y:number,t:string,c=ink,anchor='middle')=>items.push(`<text x="${x}" y="${y}" style="text-anchor:${anchor}" fill="${c}">${t}</text>`);
  const dot=(x:number,y:number,c:string)=>items.push(`<circle cx="${x}" cy="${y}" r="5" fill="${c}"/>`);
  const curve=(path:string,c:string)=>items.push(`<path d="${path}" stroke="${c}" stroke-width="2.4" fill="none"/>`);
+ const reveal=still?1:clamp((u-.055)/.09);
+ if(id==='dop-5')items.push('<g opacity="'+reveal+'">');
  line(L,Y,L,B);line(L,B,R,B);
  if(id==='dop-5'){
    const data=s.tempCurve,first=data[0],last=data[data.length-1];
@@ -22,7 +24,15 @@ export function teachingPlot(id:string,s:PhysicsSnapshot,w:number,h:number,u:num
    const x=X(s.eq.T),v=y(Math.log10(s.eq.n0));
    const names=['冻结区','杂质电离饱和区','本征区'],section=x<bound1?0:x<bound2?1:2;
    const zones=[L,bound1,bound2,R];
-   for(let i=0;i<3;i++)label(Math.max(L+18,Math.min(R-17,(zones[i]+zones[i+1])/2)),Y-13,names[i],section===i?gold:ink);
+   items.push('</g>');
+   // The three terms of the last equation spread into the column headings.
+   const v0=still?1:clamp(u/.135),mix=v0*v0*(3-2*v0);
+   for(let i=0;i<3;i++){
+     const goal=Math.max(L+18,Math.min(R-17,(zones[i]+zones[i+1])/2));
+     const start=w/2+(i-1)*Math.min(w*.208,156);
+     label(start+(goal-start)*mix,(h*.39)*(1-mix)+(Y-13)*mix,names[i],section===i?gold:ink);
+   }
+   items.push('<g opacity="'+reveal+'">');
    const path=data.map((p,i)=>(i?'L':'M')+X(p.T)+' '+y(p.log10N));
    curve(path.join(' '),gold);line(x,v,x,B,green,true);dot(x,v,gold);
    label(L,Y-45,'电子浓度  log₁₀(n₀ / cm⁻³)',ink,'start');
@@ -30,7 +40,7 @@ export function teachingPlot(id:string,s:PhysicsSnapshot,w:number,h:number,u:num
    for(const t of [50,200,400,600,720])label(X(t),B+19,String(t));
    label(R,B+40,'温度 T (K)',ink,'end');
    label(w/2,B+67,['升温让更多施主释放电子。','施主几乎都已电离，电子浓度变化很小。','硅自身产生的电子和空穴越来越多。'][section]);
-   label(w/2,B+92,'温区之间逐渐过渡，虚线仅作示意。',green);
+   label(w/2,B+92,'温区之间逐渐过渡，虚线仅作示意。',green);items.push('</g>');
  }else{
    const r=s.recomb,len=r.L_um,extent=Math.max(r.xMax_um,1.5*len),end=L+W*len/extent;
    const progress=still||id==='rec-6'?1:clamp(u/.6);

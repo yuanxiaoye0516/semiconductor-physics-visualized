@@ -161,12 +161,14 @@ function bootstrap(): void {
   window.addEventListener('pointercancel',releaseHand,true);
   window.addEventListener('blur',releaseHand);
   let hideHandles=0;
-  window.addEventListener('pointermove',()=>{
+  const revealHandles=()=>{
     if(!director.isActive())return;
     document.body.classList.add('show-handles');
     clearTimeout(hideHandles);
     hideHandles=window.setTimeout(()=>document.body.classList.remove('show-handles'),2100);
-  },{passive:true});
+  };
+  window.addEventListener('pointermove',revealHandles,{passive:true});
+  window.addEventListener('pointerdown',revealHandles,{passive:true});
   function handWeight(){
     if(!handCue)return 0;
     if(handDown)return 1;
@@ -648,11 +650,19 @@ function bootstrap(): void {
     world3d.setEntryBondHighlight(df.chapterId === 'prologue' || df.chapterId === 'epilogue');
 
     if (df.cameraPose && !reducedMotion && !director.isTakenOver()) {
-      if(!orbitHeld) world3d.setCameraPose(df.cameraPose.pos, df.cameraPose.target, true);
+      // Keep both terminals in frame on narrower screens, with no jump
+      // during a continuous move from the lattice into the wafer.
+      const pose=df.cameraPose;
+      const widthRatio=innerWidth/Math.max(1,innerHeight);
+      const distance=pose.pos[2];
+      const extra=Math.max(0,Math.min(22,10.45/widthRatio)-distance);
+      const fit=Math.min(1,Math.max(0,(distance-3.85)/3.1));
+      const cameraPos:[number,number,number]=[pose.pos[0],pose.pos[1],distance+extra*fit];
+      if(!orbitHeld) world3d.setCameraPose(cameraPos, pose.target, true);
       else if(weight<1){
         orbitFrom??=world3d.getCameraPose();
         const mix=(a:number[],b:number[])=>a.map((x,i)=>x+(b[i]-x)*weight) as [number,number,number];
-        world3d.setCameraPose(mix(df.cameraPose.pos,orbitFrom.pos),mix(df.cameraPose.target,orbitFrom.target),true);
+        world3d.setCameraPose(mix(cameraPos,orbitFrom.pos),mix(df.cameraPose.target,orbitFrom.target),true);
       }
     }
 
@@ -923,6 +933,41 @@ function bootstrap(): void {
     if (e.target === ouroborosModal) ouroborosModal.classList.add('hidden');
   });
 
+  // Hold without stealing clicks, orbit drags, sliders or multi-touch gestures.
+  let holdTimer=0,boost=false,holdId:number|null=null,origin=[0,0];
+  function endHold(){
+    clearTimeout(holdTimer);holdId=null;boost=false;
+    document.body.classList.remove('tour-fast');
+  }
+  function armHold(id:number,x=0,y=0){
+    if(!director.isPlaying())return;
+    endHold();holdId=id;origin=[x,y];
+    holdTimer=window.setTimeout(()=>{
+      if(director.isPlaying()&&holdId===id){
+        boost=true;
+        document.body.classList.add('tour-fast');
+      }
+    },360);
+  }
+  window.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary){endHold();return}
+    if(e.button!==0||!(e.target instanceof Element)||!e.target.closest('#viewport-3d,#world-stage')||
+       e.target.closest('button,input,a,label,[role=slider],[data-token-id],#world-symbols,#world-svg'))return;
+    armHold(e.pointerId,e.clientX,e.clientY);
+  },true);
+  window.addEventListener('pointermove',e=>{
+    if(e.pointerId===holdId&&Math.hypot(e.clientX-origin[0],e.clientY-origin[1])>10)endHold();
+  },true);
+  for(const name of ['pointerup','pointercancel','blur','pagehide'])window.addEventListener(name,endHold,true);
+  document.addEventListener('visibilitychange',endHold);
+  window.addEventListener('keyup',e=>{
+    if(e.code!=='ArrowRight'||holdId!==-1)return;
+    const step=!boost&&director.isActive();
+    endHold();
+    if(step)applyDirectorFrame(director.stepCue(1),false);
+  });
+
+
   // Keyboard shortcuts (strictly guard text/input controls!)
   window.addEventListener('keydown', (e) => {
     if (
@@ -951,7 +996,10 @@ function bootstrap(): void {
       btnPlay.click();
     } else if (e.code === 'ArrowRight') {
       if (director.isActive()) {
-        applyDirectorFrame(director.stepCue(1), false);
+        e.preventDefault();
+        if(e.repeat)return;
+        if(director.isPlaying())armHold(-1);
+        else applyDirectorFrame(director.stepCue(1), false);
       } else {
         store.patchState({ emergenceT: Math.min(1, store.getState().emergenceT + 0.05), emergencePlaying: false });
       }
@@ -972,6 +1020,7 @@ function bootstrap(): void {
     const dt = Math.min(0.05, Math.max(0.001, (now - prevTs) / 1000));
     prevTs = now;
 
+    if (!director.isPlaying() && holdId!==null)endHold();
     if (director.isPlaying()) {
       const weight=handWeight();
       let advance=dt*1.2*interlude.pace(reducedMotion || director.getCurrentChapterId()==='pn')*(1-.94*weight);
@@ -980,7 +1029,7 @@ function bootstrap(): void {
         const end=getChapterScript(nowFrame.chapterId).cues.find(c=>c.id===nowFrame.cueId)?.endSec;
         if(end)advance=Math.min(advance,Math.max(0,(end-nowFrame.localTimeSec)*.06));
       }
-      const ticked = director.tick(advance);
+      const ticked = director.tick(advance,boost?3:1);
       applyDirectorFrame(ticked.frame, ticked.chapterChanged);
       if (ticked.finished && !director.isContinuous()) finishGuide();
     }
@@ -1046,6 +1095,7 @@ function bootstrap(): void {
     lawLayer.render(latest, snap, dims.width, dims.height);
     diegeticHandles.render(world3d, latest, snap, () => store.getState());
 
+    interlude.followBands(snap,director.isActive()&&!director.isPlaying());
     if(activeDirectorFrame && director.isActive() && !director.isTakenOver()){
       const adjusting=borrowed.size>0 && handWeight()>.08;
       interlude.render(activeDirectorFrame,dt,director.isPlaying(),reducedMotion,!!handCue,director.isContinuous());

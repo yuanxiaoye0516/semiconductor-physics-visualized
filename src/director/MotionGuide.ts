@@ -19,9 +19,10 @@ export class MotionGuide {
    const t=f.localTimeSec-cue.startSec,u=t/(cue.endSec-cue.startSec);
    const id=f.cueId;
    const a=world.projectToScreen([-halfX*.66,0,0]),b=world.projectToScreen([halfX*.66,0,0]);
-   if(!a.visible||!b.visible||f.zoomScale<.32){this.clear();return}
+   const plot=['dop-5','rec-5','rec-6'].includes(id);
+   if(!plot&&(!a.visible||!b.visible||f.zoomScale<.32)){this.clear();return}
    const x=(a.x+b.x)/2,y=(a.y+b.y)/2,span=Math.min(Math.abs(b.x-a.x)*.42,w*.25);
-   if(span<50){this.clear();return}
+   if(!plot&&span<50){this.clear();return}
    const gold='var(--sem-electron)',red='var(--sem-hole)',teal='var(--sem-donor)',ink='var(--ink-ivory)';
    const layers:string[]=[];
    const arrow=(from:number,to:number,dy:number,color:string,label:string,start=0,charge=false)=>{
@@ -38,7 +39,6 @@ export class MotionGuide {
      layers.push(`<g opacity="${phase}"><path d="M${X} ${Y}h${dir*d}m${-dir*7} -4l${dir*7} 4 ${-dir*7} 4" stroke="${color}" fill="none" stroke-width="1.6"/>${beads}<text x="${X+dir*l/2}" y="${Y-12}" fill="${color}">${label}</text></g>`);
    };
    const drift=id==='dri-2' || (adjusting&&id.startsWith('dri-'));
-   const plot=['dop-5','rec-5','rec-6'].includes(id);
    this.svg.classList.toggle('is-plot',plot);
    if(plot){
      layers.push(teachingPlot(id,s,w,h,u,reduced));
@@ -77,7 +77,7 @@ export class MotionGuide {
    this.svg.style.display='block';
    const html=layers.join('');
    if(this.old!==html){this.old=html;this.svg.innerHTML=html}
-   this.svg.style.opacity=String(reduced||adjusting?1:id==='rec-5'?Math.min(1,u*8):id==='rec-6'?Math.min(1,(1-u)*8):Math.max(0,Math.min(1,u*10,(1-u)*10)));
+   this.svg.style.opacity=String(reduced||adjusting?1:id==='dop-5'?Math.min(1,u*24,(1-u)*10):id==='rec-5'?Math.min(1,u*8):id==='rec-6'?Math.min(1,(1-u)*8):Math.max(0,Math.min(1,u*10,(1-u)*10)));
    this.svg.setAttribute('viewBox','0 0 '+w+' '+h);
  }
 }

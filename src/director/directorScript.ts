@@ -13,15 +13,15 @@ function evalScalar(v: number | [number, number] | undefined, u: number, fallbac
   return Array.isArray(v) ? lerp(v[0], v[1], u) : v;
 }
 
-export const TOTAL_TOUR_SECONDS = 780; // 13:00 exact Appendix A runtime
+import {getTactileSpec} from '../math/tactileAlgebra';
 
 export const CHAPTER_SCRIPTS: ChapterScript[] = [
-  // === 序幕 00:00–00:12 ===
+  // === 序幕 ===
   {
     id: 'prologue',
     stage: 'lattice',
     num: '序',
-    title: '序幕 · 从导线走进硅',
+    title: '序幕 · 硅里的电子',
     globalStartSec: 0,
     durationSec: 12,
     baseParams: { T: 300, atomSpacing: 1.0, Nd: 0, Na: 0, dopingType: 'intrinsic' },
@@ -35,9 +35,8 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
         phase: '序幕',
         zoomScale: 0.55,
         emergenceT: 0.08,
-        overlayMode: 'prologue-circuit',
         cameraPose: { pos: [0.2, 2.0, 9.8], target: [0, 0.2, 0] },
-        subtitle: '合上开关，电路里就有了电流。',
+        subtitle: '一块硅里有这么多电子，为什么能导电的却很少？',
       },
       {
         id: 'pro-2',
@@ -46,9 +45,8 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
         phase: '序幕',
         zoomScale: 1.72,
         emergenceT: 0.08,
-        overlayMode: 'prologue-circuit',
         cameraPose: { pos: [2.4, 1.8, 3.8], target: [0, 0, 0] },
-        subtitle: '沿着导线，看看硅里面有什么。',
+        subtitle: '靠近看。相邻的硅原子之间，电子在做什么？',
       },
       {
         id: 'pro-3',
@@ -64,7 +62,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 01 lattice (00:12–01:12, 60 s) ===
+  // === 01 lattice ===
   {
     id: 'lattice',
     stage: 'lattice',
@@ -145,7 +143,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 02 doping (01:12–02:12, 60 s) ===
+  // === 02 doping ===
   {
     id: 'doping',
     stage: 'doping',
@@ -227,7 +225,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 03 drift (02:12–03:12, 60 s) ===
+  // === 03 drift ===
   {
     id: 'drift',
     stage: 'drift',
@@ -307,7 +305,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 04 transport — FLAGSHIP (03:12–04:00, 48 s) ===
+  // === 04 transport — FLAGSHIP ===
   {
     id: 'transport',
     stage: 'transport',
@@ -428,7 +426,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 05 recombination (04:00–05:00, 60 s) ===
+  // === 05 recombination ===
   {
     id: 'recombination',
     stage: 'recombination',
@@ -514,7 +512,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 06 pn (05:00–06:00, 60 s) ===
+  // === 06 pn ===
   {
     id: 'pn',
     stage: 'pn',
@@ -597,7 +595,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 07 bjt (06:00–07:00, 60 s) ===
+  // === 07 bjt ===
   {
     id: 'bjt',
     stage: 'bjt',
@@ -682,7 +680,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 08 ms — FLAGSHIP (07:00–07:50, 50 s) ===
+  // === 08 ms — FLAGSHIP ===
   {
     id: 'ms',
     stage: 'ms',
@@ -798,7 +796,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 09 jfet (07:50–08:50, 60 s) ===
+  // === 09 jfet ===
   {
     id: 'jfet',
     stage: 'jfet',
@@ -880,7 +878,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 10 mesfet (08:50–09:50, 60 s) ===
+  // === 10 mesfet ===
   {
     id: 'mesfet',
     stage: 'mesfet',
@@ -958,7 +956,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 11 mos (09:50–10:50, 60 s) ===
+  // === 11 mos ===
   {
     id: 'mos',
     stage: 'mos',
@@ -1040,7 +1038,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 12 mosfet (10:50–11:50, 60 s) ===
+  // === 12 mosfet ===
   {
     id: 'mosfet',
     stage: 'mosfet',
@@ -1123,7 +1121,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 13 solar (11:50–12:50, 60 s) ===
+  // === 13 solar ===
   {
     id: 'solar',
     stage: 'solar',
@@ -1210,7 +1208,7 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
     ],
   },
 
-  // === 尾声 12:50–13:00 (10 s) ===
+  // === 尾声 ===
   {
     id: 'epilogue',
     stage: 'lattice',
@@ -1257,6 +1255,79 @@ export const CHAPTER_SCRIPTS: ChapterScript[] = [
   },
 ];
 
+// Each row names the actual equation in tactileAlgebra. Reuse the same
+// mechanism for live playback, stepping, seeking and resuming.
+type Beat=[step:string,caption:string,seconds?:number];
+const derivations:Record<string,Beat[]>={
+ 'lat-4':[
+ ['gap','导带底与价带顶之间的能量差，叫禁带宽度。'],
+ ['l-1','热平衡时，电子和空穴的浓度乘积等于本征浓度的平方。'],
+ ['l-2','在非简并条件下，把两种浓度分别写成指数形式。'],
+ ['l-3','两项里的费米能级相消，剩下的能量差正是禁带宽度。'],
+ ['l-4','开平方就得到本征浓度。其他条件相同时，禁带越宽，热激发就越难。']],
+ 'dop-4':[
+ ['d9-1','能级比费米能级高出几个热能单位时，右边的指数就能近似表示电子占据它的概率。',8],
+ ['d9-2','硅的导带和价带能容纳多少有效状态？这两个数都会随温度升高而增大。'],
+ ['d9-3','用有效态密度和占据概率，分别求出电子与空穴浓度。'],
+ ['d9-4','先算同一温度下，纯硅里有多少自由电子。'],
+ ['d9-5','两种浓度相乘，费米能级消去了。掺杂后，这个乘积仍等于本征浓度的平方。'],
+ ['d9-6','低温时，杂质不一定都已电离。只有电离的杂质才带净电荷。'],
+ ['d9-7','在电中性区域，左边的正电荷总量恰好抵消右边的负电荷。'],
+ ['d9-8','把电离施主与电离受主的浓度差记作 ΔN。已知差和积，就能求出两种浓度。',8],
+ ['d9-9','从低温开始加热，先是杂质电离，最后硅自身的热激发占了主导。',5]],
+ 'dri-4':[
+ ['dr-4','动量弛豫时间越长，低场迁移率通常越大。'],
+ ['guide-drift','同一弱电场下，迁移率越大，电子漂移越快。负号表示它逆着电场走。'],
+ ['dr-1','电子的电荷、浓度和平均漂移速度相乘，就是电子漂移电流密度。'],
+ ['dr-2','负电荷向电场反方向移动，两个负号相消。'],
+ ['dr-3','再加上空穴的贡献。电场前面的系数就是电导率。']],
+ 'tr-4c':[
+ ['tr-3','向右浓度降低，斜率为负，电子的扩散电流就指向左。'],
+ ['tr-4','在非简并、低场条件下，爱因斯坦关系把扩散系数和迁移率联系起来。'],
+ ['tr-5','约去元电荷，扩散电流就可以直接用迁移率来算。']],
+ 'rec-3':[
+ ['ri-1','过剩空穴增加得多快，取决于产生和净复合谁更快。'],
+ ['relax','关灯后，在均匀小注入条件下，多出来的空穴按指数规律减少。']],
+ 'pn-4':[
+ ['potential','电势升高时，导带底和价带顶一起降低。'],
+ ['pv-1','热平衡时费米能级处处相同。两侧的电子浓度比，反映了内建电势差。'],
+ ['pv-2','用掺杂浓度求出两侧的电子浓度，再取对数，就得到内建电势差。'],
+ ['pp-1','突变结的耗尽层两侧，固定电荷等量异号。'],
+ ['pp-2','电场图下三角形的面积，就是耗尽层两端的电势差。'],
+ ['pp-3','加正向电压，电势差减小，耗尽层就变窄了。']],
+ 'bjt-4':[
+ ['bg-2','扩散长度不变时，基区越薄，穿过基区的电子比例越高。'],
+ ['bg-1','把注入效率也算进去，就能从共基极电流增益求出共发射极电流增益。']],
+ 'ms-5b':[['mrs-2','界面势垒高度减去体电势，得到内建电势差。'],['ms-2','耗尽近似下，增大正向偏压会缩小耗尽层的宽度。']],
+ 'jf-3':[['jf-1','栅压固定时，沟道电势越高，耗尽层就越宽。'],['jf-2','源端的耗尽层宽度达到沟道半厚度时，两侧耗尽层相遇，沟道截止。']],
+ 'me-3':[['guide-mesfet','掺杂不变，通道厚度加倍，完全耗尽所需的电势差就变成四倍。'],['mf-1','内建电势已经承担了一部分。由此可以算出截止时所需的栅压。'],['mf-2','比较这两个电势，就知道零栅压时沟道是否已经耗尽。']],
+ 'mos-4':[['mv-1','氧化层厚度决定单位面积电容，衬底掺杂影响体费米势。'],['mv-2','栅压扣除平带电压后，一部分落在氧化层上，另一部分改变硅的表面势。'],['guide-mos','对这里的 P 型硅，表面势达到两倍体费米势时，就进入强反型。'],['mo-2','把这个表面势代回栅压关系，就得到阈值电压。']],
+ 'mf-3':[['guide-mosfet','越靠近漏极，沟道电势越高，单位面积的反型电荷量就越小。'],['mfet-1','把局部电荷量乘上沟道宽度和漂移速率，就得到漏电流。'],['mfet-2','稳态下，沟道每一段流过的电流相同。从源端积到漏端。'],['mfet-3','在长沟道、迁移率近似恒定且尚未夹断时，漏电流随漏压这样变化。']],
+ 'sol-4':[['quasi','光照使电子与空穴的浓度乘积增大，两条准费米能级随之分开。'],['sv-1','按二极管正向电流为正，光生电流要从暗电流里减去。'],['sv-2','让外电路电流为零，就能解出开路电压。'],['sv-3','改变负载，寻找输出功率达到峰值的位置。']]
+};
+let elapsed=0;
+for(const chapter of CHAPTER_SCRIPTS){
+ chapter.globalStartSec=elapsed;
+ let time=0;
+ chapter.cues=chapter.cues.flatMap(c=>{
+   const plan=derivations[c.id];
+   const beats=plan??[[c.lawStepId??'',c.subtitle,c.id==='dop-5'?16:c.endSec-c.startSec] as Beat];
+   return beats.map(([step,subtitle,seconds],i)=>{
+     const startSec=time;
+     time+=seconds??(i===0?8:6);
+     if(!plan)return {...c,startSec,endSec:time};
+     const track=getTactileSpec(chapter.stage).tracks.find(tr=>tr.steps.some(st=>st.id===step));
+     if(!track)throw new Error('Unknown guided equation '+step);
+     return {...c,id:i?c.id+'~'+step:c.id,startSec,endSec:time,subtitle,lawTrackId:track.id,lawStepId:step,
+       probeU:i&&Array.isArray(c.probeU)?c.probeU[1]:c.probeU};
+   });
+ });
+ chapter.durationSec=time;
+ elapsed+=time;
+}
+export const TOTAL_TOUR_SECONDS=elapsed;
+
+
 export function getChapterScript(id: ChapterId): ChapterScript {
   return CHAPTER_SCRIPTS.find((c) => c.id === id) ?? CHAPTER_SCRIPTS[0];
 }
@@ -1288,7 +1359,10 @@ export function evaluateDirectorAt(chapterId: ChapterId, localTimeSec: number): 
   }
 
   // Spend more time on the two steep ends of the temperature sweep.
-  if(cue.id==='dop-5') params.T=u<.28?lerp(50,135,u/.28):u<.65?lerp(135,550,(u-.28)/.37):lerp(550,720,(u-.65)/.35);
+  if(cue.id==='dop-5'){
+    const a=clamp01((u-.14)/.8);
+    params.T=a<.28?lerp(50,135,a/.28):a<.65?lerp(135,550,(a-.28)/.37):lerp(550,720,(a-.65)/.35);
+  }
   return {
     chapterId: chapter.id,
     chapterTitle: chapter.title,
@@ -1334,19 +1408,25 @@ export function resolveGlobalTime(globalSec: number): { chapterId: ChapterId; lo
 // Each shot eases from the previous mark, then holds for reading.
 type Mark=[number,number,number,number,number];
 const marks:Record<string,Mark>={
+ 'lat-3':[0,1.6,8.2,0,1.06],'dop-2':[0,1.7,8.3,0,1.18],'dop-3':[.45,1.7,8.2,0,1.15],
+ 'mos-5':[.55,1.6,8.15,0,1.1],'mf-5':[.9,1.85,7.45,.4,.48],
+ 'jf-4':[.95,1.55,7.25,.35,.35],'jf-5':[.2,1.48,7.45,0,.34],
+ 'me-4':[.15,1.58,7.45,0,.47],'me-5':[.5,1.65,7.55,0,.47],
+ 'ms-6':[.25,1.65,8.35,0,1.15],'ms-7':[.25,1.65,8.35,0,1.15],
  'tr-1':[-.65,1.85,9.4,0,.25],'tr-2':[.58,1.48,8.5,-.32,.2],'tr-3':[.06,2.4,10,0,.86],
  'pn-1':[-1.35,2.6,11.6,0,.6],'pn-2':[.14,1.54,9.6,0,.68],'pn-3':[0,1.85,10.8,0,1.16],
- 'pn-5':[.08,1.72,9.8,0,1.22],'pn-6':[.6,2,11,0,.95],
+ 'pn-5':[.08,1.72,8.15,0,1.22],'pn-6':[.6,1.68,8.45,0,1.18],
  'ms-1':[1.6,2.5,11.9,.2,.8],'ms-2':[.1,1.7,10.7,0,1],
- 'ms-3':[1.6,1.58,9.85,1.05,1],'ms-4':[.18,1.48,9.55,0,1],
- 'mos-2':[1.4,1.9,11,.72,1],'mos-3':[.24,1.6,10.5,0,1],
- 'mf-2':[-1.2,2.8,11,-.4,.6],'mf-4':[1.35,2.25,10.6,.58,.7],
+ 'ms-3':[1.6,1.58,8.15,.75,1.17],'ms-4':[.18,1.48,8.05,0,1.15],
+ 'mos-2':[1.4,1.9,8.35,.42,1.17],'mos-3':[.24,1.6,8.15,0,1.15],
+ 'mf-2':[-.5,1.75,7.5,-.2,.48],'mf-4':[.98,1.85,7.35,.36,.45],
  'sol-6':[2.1,1.55,3.25,0,0]
 };
 function shot(ch:ChapterScript,c:DirectorCue,u:number):NonNullable<EvaluatedDirectorFrame['cameraPose']>{
  const mark=(q:DirectorCue):Mark=>{
    if(q.cameraPose)return [...q.cameraPose.pos,...q.cameraPose.target.slice(0,2)] as Mark;
    if(marks[q.id])return marks[q.id];
+   if(q.zoomScale>=.32 && ['jfet','mesfet','mosfet'].includes(ch.id))return [0,1.68,7.85,0,.54];
    if(q.zoomScale>1.45)return [2.1,1.55,3.25,0,0];
    if(q.zoomScale<.3)return [0,2.3,16.5,0,1.4];
    const sign=q.probeU && typeof q.probeU==='number'?q.probeU:0.32;
